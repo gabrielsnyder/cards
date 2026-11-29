@@ -230,6 +230,7 @@ export class Game {
     this.board.style.setProperty('--cw', `${this.geom.cw}px`);
     this.board.style.setProperty('--ch', `${this.geom.ch}px`);
     this.board.style.setProperty('--radius', `${this.geom.radius}px`);
+    document.documentElement.dataset.layout = this.geom.mode;
     for (const [p, slot] of this.slots) {
       const rect = this.geom.piles[p];
       slot.style.display = rect ? '' : 'none';

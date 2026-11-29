@@ -364,3 +364,34 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; 
 @media (prefers-reduced-motion: reduce) {
   .card, .card-inner { transition-duration: 0ms !important; }
 }
+
+/* ───────────── short landscape (phones on their side) ─────────────
+   One slim bar at the bottom: stats on the left, actions on the right. */
+@media (orientation: landscape) and (max-height: 500px) {
+  #app {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: 1fr auto;
+    grid-template-areas: 'board board' 'hud toolbar';
+  }
+  #board { grid-area: board; }
+  .hud {
+    grid-area: hud;
+    align-items: center;
+    gap: 18px;
+    padding: 0 0 calc(var(--safe-bottom) + 2px) calc(var(--safe-left) + 16px);
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0));
+  }
+  .stat { flex-direction: row; align-items: baseline; gap: 6px; min-width: 0; }
+  .stat .label { font-size: 9.5px; }
+  .stat span:last-child { font-size: 15px; }
+  .toolbar {
+    grid-area: toolbar;
+    justify-content: flex-end;
+    gap: 2px;
+    padding: 2px calc(var(--safe-right) + 10px) calc(var(--safe-bottom) + 2px) 8px;
+  }
+  .toolbar button { flex-direction: row; gap: 6px; min-width: 0; padding: 7px 12px; font-size: 13px; }
+  .toolbar svg { width: 20px; height: 20px; }
+  .finish, .banner { bottom: calc(var(--safe-bottom) + 52px); }
+  .toast { top: 12px; }
+}

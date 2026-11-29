@@ -10,10 +10,25 @@ export interface Geometry {
   piles: Record<PileId, Rect>; // base slot of each pile
   tableauBottom: number;
   wasteFanDx: number;
+  wasteFanDy: number;
   leftHanded: boolean;
+  /** 'top': stock and foundations above the tableau. 'side': in columns beside it (short landscape screens). */
+  mode: 'top' | 'side';
 }
 
+/**
+ * On wide, short screens the side arrangement wins even at similar card size, because the
+ * tableau gets the full height to fan into. Elsewhere (desktop, tablets) keep the classic
+ * layout unless the side one would give clearly bigger cards.
+ */
 export function computeGeometry(W: number, H: number, leftHanded: boolean): Geometry {
+  const top = topGeometry(W, H, leftHanded);
+  const side = sideGeometry(W, H, leftHanded);
+  const wideAndShort = W / H >= 1.6 && H < 600;
+  return side.cw >= top.cw * (wideAndShort ? 0.95 : 1.1) ? side : top;
+}
+
+function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
   const portrait = H > W;
   const padX = Math.max(6, Math.min(24, W * 0.02));
   const gapRatio = portrait ? 0.09 : 0.16;
@@ -44,7 +59,62 @@ export function computeGeometry(W: number, H: number, leftHanded: boolean): Geom
     piles,
     tableauBottom: H - top,
     wasteFanDx: (leftHanded ? -1 : 1) * Math.min(cw * 0.36, (cw + gap) / 2.4),
+    wasteFanDy: 0,
     leftHanded,
+    mode: 'top',
+  };
+}
+
+/**
+ * Landscape phones: stock over waste in a column on one side, foundations in a 2×2 block
+ * on the other, and the tableau between them with the full height to fan into.
+ */
+function sideGeometry(W: number, H: number, leftHanded: boolean): Geometry {
+  const padX = Math.max(6, Math.min(20, W * 0.015));
+  const top = Math.max(6, Math.min(16, H * 0.02));
+  const gapR = 0.12;
+  const groupR = 0.3;
+  // 10 card columns: 1 talon + 7 tableau + 2 foundation.
+  let cw = (W - 2 * padX) / (10 + 7 * gapR + 2 * groupR);
+  // Talon column must hold the stock plus a three-card waste fan beneath it.
+  cw = Math.min(cw, (H - 2 * top) / (2.1 + 0.4) / 1.4, 132);
+  const ch = cw * 1.4;
+  const gap = cw * gapR;
+  const group = cw * groupR;
+  const totalW = 10 * cw + 7 * gap + 2 * group;
+  const x0 = (W - totalW) / 2;
+  const vGap = Math.max(gap, ch * 0.1);
+
+  // Columns left→right; mirrored for left-handed play.
+  const xs: number[] = [];
+  let x = x0;
+  for (let i = 0; i < 10; i++) {
+    xs.push(x);
+    x += cw + (i === 0 || i === 7 ? group : gap);
+  }
+  const col = (i: number) => (leftHanded ? xs[9 - i] : xs[i]);
+  const piles = {} as Record<PileId, Rect>;
+  const at = (cx: number, y: number): Rect => ({ x: cx, y, w: cw, h: ch });
+  piles.stock = at(col(0), top);
+  piles.waste = at(col(0), top + ch + vGap);
+  TABLEAU.forEach((p, i) => (piles[p] = at(col(1 + i), top)));
+  // Foundations 2×2, ordered so f0/f1 are on the top row.
+  const fl = leftHanded ? [col(9), col(8)] : [col(8), col(9)];
+  piles.f0 = at(fl[0], top);
+  piles.f1 = at(fl[1], top);
+  piles.f2 = at(fl[0], top + ch + vGap);
+  piles.f3 = at(fl[1], top + ch + vGap);
+
+  return {
+    cw,
+    ch,
+    radius: cw * 0.08,
+    piles,
+    tableauBottom: H - top,
+    wasteFanDx: 0,
+    wasteFanDy: ch * 0.2,
+    leftHanded,
+    mode: 'side',
   };
 }
 
@@ -78,7 +148,8 @@ export function layoutState(s: KState, g: Geometry): Map<number, CardPos> {
   const firstFanned = s.waste.length - (s.drawCount === 3 ? fan : 1);
   s.waste.forEach((c, i) => {
     const k = Math.max(0, i - firstFanned);
-    out.set(c, { x: piles.waste.x + (s.drawCount === 3 ? k * g.wasteFanDx : 0), y: piles.waste.y, z: 200 + i, faceUp: true });
+    const fanned = s.drawCount === 3 ? k : 0;
+    out.set(c, { x: piles.waste.x + fanned * g.wasteFanDx, y: piles.waste.y + fanned * g.wasteFanDy, z: 200 + i, faceUp: true });
   });
 
   FOUNDATIONS.forEach((f) => {
