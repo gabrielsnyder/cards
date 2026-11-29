@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0d4a2f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Solitaire" />
+    <meta name="description" content="Classic Klondike solitaire. Winnable deals, real hints, unlimited undo. Works offline." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <title>Solitaire</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="hud">
+        <div class="stat"><span class="label">Score</span><span id="score">0</span></div>
+        <div class="stat"><span class="label">Time</span><span id="time">0:00</span></div>
+        <div class="stat"><span class="label">Moves</span><span id="moves">0</span></div>
+      </header>
+      <main id="board" aria-label="Solitaire table"></main>
+      <div id="banner" class="banner" hidden>
+        <span>No more moves.</span>
+        <button data-action="undo" class="pill">Undo</button>
+        <button data-action="new" class="pill primary">New game</button>
+      </div>
+      <button id="finish" class="finish" hidden>Finish</button>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+      <nav class="toolbar">
+        <button data-action="menu" aria-label="Menu">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></svg><span>Menu</span>
+        </button>
+        <button data-action="new" aria-label="New game">
+          <svg viewBox="0 0 24 24"><rect x="5" y="3" width="11" height="15" rx="2"/><path d="M9 21h8a2 2 0 0 0 2-2V8"/></svg><span>New</span>
+        </button>
+        <button data-action="hint" id="hintBtn" aria-label="Hint">
+          <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span>Hint</span>
+        </button>
+        <button data-action="undo" id="undoBtn" aria-label="Undo">
+          <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Undo</span>
+        </button>
+      </nav>
+      <div id="sheet" class="sheet-wrap" hidden>
+        <div class="scrim" data-action="close"></div>
+        <section class="sheet" role="dialog" aria-modal="true"></section>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
