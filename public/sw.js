@@ -1,6 +1,6 @@
 // Offline support. Pages load network-first so a new version shows up on the next
 // launch; hashed assets and icons are cache-first since their URLs never change.
-const CACHE = 'solitaire-v2';
+const CACHE = 'solitaire-v3';
 const CORE = ['./', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-180.png'];
 
 self.addEventListener('install', (e) => {
@@ -22,7 +22,8 @@ self.addEventListener('fetch', (e) => {
     caches.open(CACHE).then(async (cache) => {
       if (req.mode === 'navigate') {
         try {
-          const res = await fetch(req);
+          // Bypass the HTTP cache (GitHub Pages sets max-age=600) so a deploy shows up on the next launch.
+          const res = await fetch(req, { cache: 'no-cache' });
           if (res.ok) cache.put('./', res.clone());
           return res;
         } catch {

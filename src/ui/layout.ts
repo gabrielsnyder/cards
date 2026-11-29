@@ -25,7 +25,7 @@ export function computeGeometry(W: number, H: number, leftHanded: boolean): Geom
   const top = topGeometry(W, H, leftHanded);
   const side = sideGeometry(W, H, leftHanded);
   const wideAndShort = W / H >= 1.6 && H < 600;
-  return side.cw >= top.cw * (wideAndShort ? 0.95 : 1.1) ? side : top;
+  return side.cw >= top.cw * (wideAndShort ? 0.8 : 1.1) ? side : top;
 }
 
 function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
