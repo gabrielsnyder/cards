@@ -71,7 +71,9 @@ function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
  */
 function sideGeometry(W: number, H: number, leftHanded: boolean): Geometry {
   const padX = Math.max(6, Math.min(20, W * 0.015));
-  const top = Math.max(6, Math.min(16, H * 0.02));
+  // iOS reserves the top edge in landscape for its swipe-down gestures even though it reports
+  // no safe-area inset there, so keep cards well clear of it.
+  const top = Math.max(18, Math.min(24, H * 0.06));
   const gapR = 0.12;
   const groupR = 0.3;
   // 10 card columns: 1 talon + 7 tableau + 2 foundation.
