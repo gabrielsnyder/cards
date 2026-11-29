@@ -420,9 +420,10 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; 
   .row { padding: 8px 0; }
 }
 
-/* iPadOS draws a blur under its status bar that reaches about twice as far as the
-   safe-area inset it reports, so in the installed app on large screens clear it fully. */
-@media (display-mode: standalone) and (min-width: 700px) and (min-height: 501px) {
+/* iOS and iPadOS draw a blur under the status bar that reaches about twice as far as the
+   safe-area inset they report, so in the installed app keep the score row clear of it.
+   (Short landscape screens put the score row at the bottom instead.) */
+@media (display-mode: standalone) and (min-height: 501px) {
   .hud { padding-top: calc(var(--safe-top) * 2 + 6px); }
   .toast { top: calc(var(--safe-top) * 2 + 54px); }
 }
