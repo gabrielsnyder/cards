@@ -1,4 +1,6 @@
 import './styles.css';
+
+declare const __BUILD__: string;
 import { suitDefs } from './ui/cardFace';
 import { Game, WinSummary } from './ui/game';
 import { setSoundEnabled } from './ui/sound';
@@ -146,7 +148,8 @@ function menuSheet(): void {
       <button data-action="settings">Settings</button>
       <button data-action="help">How to play</button>
     </div>
-    <p class="muted">Deal <span class="deal-id">#${current.seed}</span> · Draw ${current.drawCount}${current.verified ? ' · Verified winnable' : ''}</p>`);
+    <p class="muted">Deal <span class="deal-id">#${current.seed}</span> · Draw ${current.drawCount}${current.verified ? ' · Verified winnable' : ''}</p>
+    <p class="muted">Build ${__BUILD__}</p>`);
 }
 
 const FELTS: [string, string][] = [['green', '#1b7a4b'], ['blue', '#1f5f8f'], ['burgundy', '#7f2236'], ['slate', '#3b4250'], ['sand', '#b48a55']];
@@ -316,8 +319,36 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'escape') menuSheet();
 });
 
+/*
+ * Updates. A home-screen app is rarely relaunched from scratch on iOS: it's resumed from the
+ * background. So check for a new service worker on every resume, and when one takes over,
+ * reload into the new build. Game state is saved continuously, so the reload is seamless;
+ * it's deferred only if you're mid-game and didn't just come back to the app.
+ */
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`));
+  const hadController = !!navigator.serviceWorker.controller;
+  let resumedAt = performance.now();
+  let pendingReload = false;
+  let reloading = false;
+  const reload = () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  };
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' });
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // first install, already on the latest build
+    if (!game.inProgress || performance.now() - resumedAt < 4000) reload();
+    else pendingReload = true;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    resumedAt = performance.now();
+    if (pendingReload) reload();
+    else void navigator.serviceWorker.getRegistration().then((r) => r?.update());
+  });
 }
 
 if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;

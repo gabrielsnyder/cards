@@ -395,3 +395,27 @@ kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; 
   .finish, .banner { bottom: calc(var(--safe-bottom) + 52px); }
   .toast { top: 12px; }
 }
+
+/* Sheets on a sideways phone: centred card, tighter type, stats in one row. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .sheet-wrap { align-items: center; }
+  .sheet {
+    width: min(100% - 32px, 600px);
+    max-height: calc(100% - 20px);
+    border-radius: 18px;
+    padding: 14px 22px 16px;
+  }
+  .sheet::before { display: none; }
+  .sheet h2 { margin: 0 0 8px; font-size: 19px; }
+  .win-head { padding: 0; }
+  .win-head .big { font-size: 26px; }
+  .win-head p { margin: 2px 0; }
+  .stats-grid { grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .tile { padding: 8px 10px; border-radius: 12px; }
+  .tile b { font-size: 19px; }
+  .tile span { font-size: 10.5px; }
+  .actions { margin-top: 12px; }
+  .btn { padding: 11px; font-size: 15px; }
+  .menu-list button { padding: 10px 4px; font-size: 16px; }
+  .row { padding: 8px 0; }
+}

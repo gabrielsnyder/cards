@@ -1,6 +1,6 @@
 // Offline support. Pages load network-first so a new version shows up on the next
 // launch; hashed assets and icons are cache-first since their URLs never change.
-const CACHE = 'solitaire-v3';
+const CACHE = 'solitaire-v4';
 const CORE = ['./', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-180.png'];
 
 self.addEventListener('install', (e) => {
