@@ -73,13 +73,14 @@ function sideGeometry(W: number, H: number, leftHanded: boolean): Geometry {
   const padX = Math.max(6, Math.min(20, W * 0.015));
   // iOS reserves the top edge in landscape for its swipe-down gestures even though it reports
   // no safe-area inset there, so keep cards well clear of it.
-  const top = Math.max(18, Math.min(24, H * 0.06));
+  const top = 28;
+  const bottom = 8; // the score bar below already gives breathing room
   const gapR = 0.12;
   const groupR = 0.3;
   // 10 card columns: 1 talon + 7 tableau + 2 foundation.
   let cw = (W - 2 * padX) / (10 + 7 * gapR + 2 * groupR);
   // Talon column must hold the stock plus a three-card waste fan beneath it.
-  cw = Math.min(cw, (H - 2 * top) / (2.1 + 0.4) / 1.4, 132);
+  cw = Math.min(cw, (H - top - bottom) / (2.1 + 0.4) / 1.4, 132);
   const ch = cw * 1.4;
   const gap = cw * gapR;
   const group = cw * groupR;
@@ -112,7 +113,7 @@ function sideGeometry(W: number, H: number, leftHanded: boolean): Geometry {
     ch,
     radius: cw * 0.08,
     piles,
-    tableauBottom: H - top,
+    tableauBottom: H - bottom,
     wasteFanDx: 0,
     wasteFanDy: ch * 0.2,
     leftHanded,
