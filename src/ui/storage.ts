@@ -9,6 +9,7 @@ export interface Settings {
   felt: string;
   back: string;
   showStatus: boolean;
+  suitColors: 'four' | 'classic';
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -20,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   felt: 'green',
   back: 'crimson',
   showStatus: true,
+  suitColors: 'four',
 };
 
 export interface ModeStats {

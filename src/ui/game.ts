@@ -4,7 +4,7 @@ import {
   applyMove, autoCompleteStep, bestMoveFor, canAutoComplete, canDrop, canPickUp, deal,
   isFoundation, isLegal, isStuck, isWon, legalMoves, pileCards, pileIndex, safeAutoplay,
 } from '../core/klondike';
-import { cardFaceSVG } from './cardFace';
+import { cardFaceCompactSVG, cardFaceSVG } from './cardFace';
 import { CardPos, Geometry, Rect, computeGeometry, dropZone, layoutState } from './layout';
 import { haptic, sfx, unlockAudio } from './sound';
 import { SavedGame, Settings, loadGame, saveGame } from './storage';
@@ -84,7 +84,7 @@ export class Game {
     for (let c = 0; c < 52; c++) {
       const el = this.div('card down');
       el.dataset.card = String(c);
-      el.innerHTML = `<div class="card-inner"><div class="face front">${cardFaceSVG(c)}</div><div class="face back"></div></div>`;
+      el.innerHTML = `<div class="card-inner"><div class="face front">${cardFaceSVG(c)}${cardFaceCompactSVG(c)}</div><div class="face back"></div></div>`;
       this.els.set(c, el);
     }
     board.addEventListener('pointerdown', this.onDown);
@@ -231,6 +231,8 @@ export class Game {
     this.board.style.setProperty('--ch', `${this.geom.ch}px`);
     this.board.style.setProperty('--radius', `${this.geom.radius}px`);
     document.documentElement.dataset.layout = this.geom.mode;
+    // Small cards (phones) get the large-print faces.
+    this.board.classList.toggle('compact-faces', this.geom.cw < 76);
     for (const [p, slot] of this.slots) {
       const rect = this.geom.piles[p];
       slot.style.display = rect ? '' : 'none';

@@ -30,8 +30,8 @@ export function computeGeometry(W: number, H: number, leftHanded: boolean): Geom
 
 function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
   const portrait = H > W;
-  const padX = Math.max(6, Math.min(24, W * 0.02));
-  const gapRatio = portrait ? 0.09 : 0.16;
+  const padX = portrait ? 4 : Math.max(6, Math.min(24, W * 0.02));
+  const gapRatio = portrait ? 0.055 : 0.16;
   let cw = (W - 2 * padX) / (7 + 6 * gapRatio);
   // Leave enough height for the top row plus a reasonably fanned tableau.
   cw = Math.min(cw, H / (portrait ? 4.4 : 3.6) / 1.4, 132);

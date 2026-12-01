@@ -5,22 +5,22 @@
  */
 import { Card, RANK_LABELS, isRed, rankOf, suitOf } from '../core/cards';
 
-// Suit shapes in a 100×100 box.
-const SUIT_PATHS = [
-  // spade
-  'M50 3C60 20 95 38 95 62c0 14-10 23-22 23-9 0-16-4-19-11 1 10 5 17 13 23H33c8-6 12-13 13-23-3 7-10 11-19 11C15 85 5 76 5 62 5 38 40 20 50 3z',
+// Suit shapes in a 100×100 box, as SVG markup (the club is several shapes, so it can't be one path).
+const SUIT_SHAPES = [
+  // spade: one pointed body, flared stem
+  '<path d="M50 2C59 19 96 39 96 63c0 15-11 24-23 24-9 0-16-4-19-11 1 10 5 17 13 22H33c8-5 12-12 13-22-3 7-10 11-19 11C15 87 4 78 4 63 4 39 41 19 50 2z"/>',
   // heart
-  'M50 92C22 70 3 52 3 30 3 14 15 4 29 4c10 0 17 6 21 14 4-8 11-14 21-14 14 0 26 10 26 26 0 22-19 40-47 62z',
+  '<path d="M50 92C22 70 3 52 3 30 3 14 15 4 29 4c10 0 17 6 21 14 4-8 11-14 21-14 14 0 26 10 26 26 0 22-19 40-47 62z"/>',
   // diamond
-  'M50 2C62 20 76 36 92 50 76 64 62 80 50 98 38 80 24 64 8 50 24 36 38 20 50 2z',
-  // club
-  'M50 4a21 21 0 0 1 17 33 21 21 0 1 1 3 39c-6 0-12-3-15-8 1 11 5 19 13 27H32c8-8 12-16 13-27-3 5-9 8-15 8a21 21 0 1 1 3-39A21 21 0 0 1 50 4z',
+  '<path d="M50 2C62 20 76 36 92 50 76 64 62 80 50 98 38 80 24 64 8 50 24 36 38 20 50 2z"/>',
+  // club: three separate round lobes, so it never reads as a spade at small sizes
+  '<circle cx="50" cy="26" r="22"/><circle cx="25" cy="60" r="22"/><circle cx="75" cy="60" r="22"/><circle cx="50" cy="54" r="12"/><path d="M45 58c0 17-5 30-15 40h40C60 88 55 75 55 58z"/>',
 ];
 
 /** One hidden <svg> holding the suit symbols; every card face <use>s them. */
 export function suitDefs(): string {
-  return `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SUIT_PATHS.map(
-    (d, i) => `<symbol id="suit${i}" viewBox="0 0 100 100"><path d="${d}"/></symbol>`,
+  return `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${SUIT_SHAPES.map(
+    (d, i) => `<symbol id="suit${i}" viewBox="0 0 100 100">${d}</symbol>`,
   ).join('')}</defs></svg>`;
 }
 
@@ -89,10 +89,10 @@ export function cardFaceSVG(c: Card): string {
   const suit = suitOf(c);
   const rank = rankOf(c);
   const label = RANK_LABELS[rank];
-  const tone = isRed(c) ? 'red' : 'black';
+  const tone = `${isRed(c) ? 'red' : 'black'} s${suit}`;
   const body = rank === 1 ? ace(suit) : rank > 10 ? court(suit, rank) : pips(suit, rank);
   const idxSize = label.length > 1 ? 66 : 76;
-  const svg = `<svg class="face-svg ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+  const svg = `<svg class="face-svg classic ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
     <rect x="1.5" y="1.5" width="${W - 3}" height="${H - 3}" rx="18" class="paper"/>
     <text x="${label.length > 1 ? 10 : 16}" y="72" class="idx" font-size="${idxSize}"${label.length > 1 ? ' letter-spacing="-6"' : ''}>${label}</text>
     ${pip(suit, 207, 40, 50)}
@@ -102,5 +102,34 @@ export function cardFaceSVG(c: Card): string {
     <g class="ink">${body}</g>
   </svg>`;
   cache.set(c, svg);
+  return svg;
+}
+
+const compactCache = new Map<Card, string>();
+
+/**
+ * Large-print face for small cards (phones). On a fanned column only the top ~27% of each
+ * card shows, so that strip carries a big rank and a big suit and nothing else; the body
+ * is one large suit symbol, readable on the top card of every column.
+ */
+export function cardFaceCompactSVG(c: Card): string {
+  const hit = compactCache.get(c);
+  if (hit) return hit;
+  const suit = suitOf(c);
+  const rank = rankOf(c);
+  const label = RANK_LABELS[rank];
+  const tone = `${isRed(c) ? 'red' : 'black'} s${suit}`;
+  const wide = label.length > 1;
+  const svg = `<svg class="face-svg compact ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <rect x="1.5" y="1.5" width="${W - 3}" height="${H - 3}" rx="18" class="paper"/>
+    <text x="${wide ? 6 : 14}" y="90" class="idx" font-size="${wide ? 100 : 108}"${wide ? ' letter-spacing="-9"' : ''}>${label}</text>
+    ${pip(suit, 194, 50, 80)}
+    <g class="ink">${
+      rank > 10
+        ? `${pip(suit, 125, 182, 92)}<text x="125" y="328" text-anchor="middle" class="court-letter" font-size="96">${label}</text>`
+        : pip(suit, 125, 228, 150)
+    }</g>
+  </svg>`;
+  compactCache.set(c, svg);
   return svg;
 }

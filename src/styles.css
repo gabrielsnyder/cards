@@ -7,6 +7,10 @@
   --red: #c41e2f;
   --ink: #17191e;
   --accent: #ffd54a;
+  --suit-0: var(--ink);
+  --suit-1: var(--red);
+  --suit-2: #d9600f;
+  --suit-3: #1b4fb5;
   --ui-bg: rgba(0, 0, 0, 0.28);
   --ui-fg: #f4f1e8;
   --sheet-bg: #fbfaf6;
@@ -20,6 +24,7 @@
   --safe-right: env(safe-area-inset-right, 0px);
   color-scheme: light;
 }
+:root[data-suits='classic'] { --suit-2: var(--red); --suit-3: var(--ink); }
 :root[data-felt='blue'] { --felt-1: #1f5f8f; --felt-2: #0c2c48; }
 :root[data-felt='burgundy'] { --felt-1: #7f2236; --felt-2: #3a0c18; }
 :root[data-felt='slate'] { --felt-1: #3b4250; --felt-2: #15181e; }
@@ -191,8 +196,13 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 .face-svg { display: block; width: 100%; height: 100%; }
 .face-svg .paper { fill: var(--paper); stroke: rgba(0, 0, 0, 0.14); stroke-width: 2; }
-.face-svg.red { color: var(--red); }
-.face-svg.black { color: var(--ink); }
+.face-svg.s0 { color: var(--suit-0); }
+.face-svg.s1 { color: var(--suit-1); }
+.face-svg.s2 { color: var(--suit-2); }
+.face-svg.s3 { color: var(--suit-3); }
+.face-svg.compact { display: none; }
+.compact-faces .face-svg.compact { display: block; }
+.compact-faces .face-svg.classic { display: none; }
 .face-svg use, .face-svg .ink { fill: currentColor; }
 .face-svg .idx { fill: currentColor; font-weight: 750; font-family: ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 .face-svg .court-bg { fill: currentColor; opacity: 0.07; }
