@@ -25,7 +25,6 @@ function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.felt = settings.felt;
   root.dataset.back = settings.back;
-  root.dataset.suits = settings.suitColors;
   setSoundEnabled(settings.sound);
   $('.hud').classList.toggle('hidden', !settings.showStatus);
   const felt = getComputedStyle(root).getPropertyValue('--felt-2').trim();
@@ -172,11 +171,6 @@ function settingsSheet(): void {
     ${sw('autoPlay', 'Auto-play to foundations', 'Moves cards up when nothing could still need them')}
     ${sw('leftHanded', 'Left-handed layout', 'Stock on the right')}
     <h3>Table</h3>
-    <div class="row"><label>Suit colours<span class="sub">Four-colour: clubs blue, diamonds orange</span></label>
-      <div class="seg">
-        <button data-suits="four" aria-pressed="${settings.suitColors === 'four'}">Four</button>
-        <button data-suits="classic" aria-pressed="${settings.suitColors === 'classic'}">Classic</button>
-      </div></div>
     <div class="row"><label>Felt</label><div class="swatches">${FELTS.map(([k, c]) => `<button class="swatch" style="background:${c}" data-felt="${k}" aria-pressed="${settings.felt === k}" aria-label="${k}"></button>`).join('')}</div></div>
     <div class="row"><label>Card back</label><div class="swatches">${BACKS.map(([k, c]) => `<button class="swatch cardback" style="background:${c}" data-back="${k}" aria-pressed="${settings.back === k}" aria-label="${k}"></button>`).join('')}</div></div>
     ${sw('sound', 'Sound')}
@@ -290,10 +284,6 @@ document.addEventListener('click', (e) => {
     t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
     if (!game.inProgress) void game.newGame();
     else toast(`Draw ${d} starts with your next game`);
-  } else if (t.dataset.suits) {
-    settings = { ...settings, suitColors: t.dataset.suits as Settings['suitColors'] };
-    persist();
-    t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
   } else if (t.dataset.felt) {
     settings = { ...settings, felt: t.dataset.felt };
     persist();

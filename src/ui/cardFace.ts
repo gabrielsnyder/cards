@@ -89,7 +89,7 @@ export function cardFaceSVG(c: Card): string {
   const suit = suitOf(c);
   const rank = rankOf(c);
   const label = RANK_LABELS[rank];
-  const tone = `${isRed(c) ? 'red' : 'black'} s${suit}`;
+  const tone = isRed(c) ? 'red' : 'black';
   const body = rank === 1 ? ace(suit) : rank > 10 ? court(suit, rank) : pips(suit, rank);
   const idxSize = label.length > 1 ? 66 : 76;
   const svg = `<svg class="face-svg classic ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
@@ -118,7 +118,7 @@ export function cardFaceCompactSVG(c: Card): string {
   const suit = suitOf(c);
   const rank = rankOf(c);
   const label = RANK_LABELS[rank];
-  const tone = `${isRed(c) ? 'red' : 'black'} s${suit}`;
+  const tone = isRed(c) ? 'red' : 'black';
   const wide = label.length > 1;
   const svg = `<svg class="face-svg compact ${tone}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
     <rect x="1.5" y="1.5" width="${W - 3}" height="${H - 3}" rx="18" class="paper"/>
