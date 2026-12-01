@@ -340,7 +340,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return; // first install, already on the latest build
-    if (!game.inProgress || performance.now() - resumedAt < 4000) reload();
+    if (!game.inProgress || performance.now() - resumedAt < 15000) reload();
     else pendingReload = true;
   });
   document.addEventListener('visibilitychange', () => {

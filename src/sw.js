@@ -1,6 +1,8 @@
 // Offline support. Pages load network-first so a new version shows up on the next
 // launch; hashed assets and icons are cache-first since their URLs never change.
-const CACHE = 'solitaire-v4';
+// __BUILD_ID__ is stamped in at build time so this file changes with every deploy:
+// that byte change is what makes an installed app notice the update.
+const CACHE = 'solitaire-__BUILD_ID__';
 const CORE = ['./', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-180.png'];
 
 self.addEventListener('install', (e) => {
