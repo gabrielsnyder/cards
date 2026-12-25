@@ -5,7 +5,8 @@
 import type { Rect } from './layout';
 
 export interface FinaleCard { el: HTMLElement; from: Rect; ring: number; spoke: number }
-export interface FinaleStage { width: number; height: number; cw: number; ch: number }
+/** The circle to fill, and the size of a card, in board coordinates. */
+export interface FinaleStage { cx: number; cy: number; radius: number; cw: number; ch: number }
 
 const RINGS = [
   { r: 1, scale: 1, speed: 0.05 },
@@ -16,11 +17,13 @@ const RINGS = [
 const FLIGHT = 1.1;
 const STAGGER = 0.024;
 
-/** Runs until stopped. `stage` is read each frame so rotating the device re-centres it. */
+/** Runs until stopped. `stage` is read each frame, and the wheel eases to follow it
+ * when the result sheet opens or the device turns. */
 export function playFinale(cards: FinaleCard[], stage: () => FinaleStage): () => void {
   let raf = 0;
   let last = performance.now();
   let t = 0;
+  let at: { x: number; y: number; r: number } | null = null;
   // Kings leave first and take the outer spokes round in order.
   const order = [...cards].sort((a, b) => b.spoke - a.spoke || a.ring - b.ring);
   order.forEach((c, i) => {
@@ -31,14 +34,16 @@ export function playFinale(cards: FinaleCard[], stage: () => FinaleStage): () =>
     c.el.style.zIndex = String(5000 + c.ring * 13 + (i % 13));
   });
   const frame = (now: number) => {
-    t += Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    t += dt;
     last = now;
     const s = stage();
-    const landscape = s.width > s.height;
-    // Sit where the result sheet leaves room: above it on a tall screen, beside it on a phone held sideways.
-    const cx = s.width * (landscape ? 0.29 : 0.5);
-    const cy = s.height * (landscape ? 0.5 : 0.3);
-    const fit = Math.min(cx, landscape ? s.height / 2 : s.height * 0.3) - 4;
+    const settle = at ? 1 - Math.exp(-dt * 5) : 1;
+    at ??= { x: s.cx, y: s.cy, r: s.radius };
+    at.x += (s.cx - at.x) * settle;
+    at.y += (s.cy - at.y) * settle;
+    at.r += (s.radius - at.r) * settle;
+    const { x: cx, y: cy, r: fit } = at;
     const size = Math.min(1, (fit * 0.36) / s.ch);
     const reach = fit - (s.ch * size) / 2;
     order.forEach((c, i) => {

@@ -39,6 +39,7 @@
   --sans: -apple-system, system-ui, 'Segoe UI', Roboto, sans-serif;
   --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
   --safe-top: env(safe-area-inset-top, 0px);
+  --clear-top: calc(var(--safe-top) + 8px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -85,8 +86,7 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 /* ───────────── table ───────────── */
 #app {
   position: fixed;
-  inset: 0 0 auto;
-  height: var(--app-height, 100%);
+  inset: 0;
   display: grid;
   grid-template-rows: auto 1fr auto;
   background:
@@ -125,15 +125,17 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   display: flex;
   justify-content: center;
   gap: clamp(28px, 11vw, 84px);
-  padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 16px) 6px calc(var(--safe-left) + 16px);
+  padding: var(--clear-top) calc(var(--safe-right) + 16px) 6px calc(var(--safe-left) + 16px);
   transition: opacity 0.3s;
 }
-.hud.hidden { opacity: 0; }
+.hud.hidden, #app.finale .hud { opacity: 0; }
+/* The rose window has the whole table to itself. */
+#app.finale #board { overflow: visible; }
 .stat { display: flex; flex-direction: column; align-items: center; min-width: 56px; line-height: 1.15; }
 .stat .label { font: 500 11px/1.3 var(--sans); color: var(--brass); }
 .stat span:last-child { font-size: 21px; font-variant-numeric: lining-nums tabular-nums; }
 
-#time i { display: inline-block; width: 0.6em; font-style: normal; text-align: center; }
+#time i { display: inline-block; width: 0.56em; font-style: normal; text-align: center; }
 
 .toolbar {
   display: flex;
@@ -269,6 +271,13 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   100% { opacity: 0; transform: scale(1.12); }
 }
 
+/* See viewport.ts: the strip below the page shows only this colour. */
+[data-strip] { --safe-bottom: 0px; }
+[data-strip] .light::after { content: ''; position: absolute; inset: auto 0 0; height: 130px; background: linear-gradient(transparent, var(--felt-2)); }
+@media (orientation: portrait) and (max-width: 699px) {
+  [data-strip]:has(.sheet-wrap:not([hidden])), [data-strip] body:has(.sheet-wrap:not([hidden])) { background: var(--sheet-bg); }
+}
+
 /* ───────────── floating controls ───────────── */
 .finish, .banner {
   position: absolute;
@@ -304,7 +313,7 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .toast {
   position: absolute;
   left: 50%;
-  top: calc(var(--safe-top) + 60px);
+  top: calc(var(--clear-top) + 52px);
   transform: translate(-50%, -10px);
   width: max-content;
   max-width: calc(100% - 32px);
@@ -322,14 +331,14 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ───────────── sheets ───────────── */
-.sheet-wrap { position: fixed; inset: 0 0 auto; height: var(--app-height, 100%); z-index: 9000; display: grid; align-items: end; justify-items: center; }
+.sheet-wrap { position: fixed; inset: 0; z-index: 9000; display: grid; align-items: end; justify-items: center; }
 .scrim { position: absolute; inset: 0; background: rgba(5, 14, 11, 0.55); animation: fade 0.25s; }
 [data-kind='win'] .scrim { background: linear-gradient(transparent 40%, rgba(5, 14, 11, 0.6)); }
 @keyframes fade { from { opacity: 0; } }
 .sheet {
   position: relative;
   width: min(100%, 460px);
-  max-height: calc(var(--app-height, 100dvh) - var(--safe-top) - 24px);
+  max-height: calc(100dvh - var(--safe-top) - 24px);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 26px 24px calc(var(--safe-bottom) + 20px);
@@ -386,8 +395,8 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .figure dd { margin: 2px 0 0; font-size: 27px; line-height: 1.2; font-variant-numeric: lining-nums tabular-nums; }
 .figure dd small { font-size: 17px; color: var(--sheet-muted); }
 .figure .best { font: 600 12.5px/1.4 var(--sans); color: var(--accent); }
-.figures.four, .figures.three { grid-template-columns: repeat(4, auto); justify-content: space-between; column-gap: 14px; margin-top: 18px; border-top: 1px solid var(--sheet-line); }
-.figures.three { grid-template-columns: repeat(3, auto); justify-content: space-around; }
+.figures.four, .figures.three { grid-template-columns: repeat(4, 1fr); column-gap: 8px; margin-top: 18px; border-top: 1px solid var(--sheet-line); }
+.figures.three { grid-template-columns: repeat(3, 1fr); }
 .figures.four .figure, .figures.three .figure { align-items: center; border: 0; }
 
 .ledger { margin: 6px 0 14px; font: 15px/1.4 var(--sans); }
@@ -401,8 +410,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--sheet-line); border-radius: 4px;
 .btn.primary { background: var(--accent); color: var(--accent-fg); }
 .btn:active { transform: scale(0.98); }
 
-[data-kind='win'] .sheet { overflow: visible; padding-top: 58px; text-align: center; }
-.medallion { position: absolute; left: 50%; top: -46px; width: 92px; height: 92px; margin-left: -46px; border-radius: 50%; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35)); animation: seal 0.7s 0.15s var(--ease) both; }
+[data-kind='win'] .sheet { overflow: visible; padding-top: 64px; text-align: center; }
+.medallion { position: absolute; left: 50%; top: -40px; width: 92px; height: 92px; margin-left: -46px; border-radius: 50%; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35)); animation: seal 0.7s 0.15s var(--ease) both; }
 @keyframes seal { from { transform: rotate(-100deg) scale(0.4); opacity: 0; } }
 
 .cabinet { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 12px; margin-top: 18px; }
@@ -454,7 +463,6 @@ kbd { padding: 1px 6px; border: 1px solid var(--sheet-line); border-radius: 4px;
   .btn { padding: 11px; font-size: 16px; }
   .menu-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; }
   .menu-list button { padding: 12px 2px; font-size: 16.5px; }
-  .figures:not(.three) { grid-template-columns: repeat(4, auto); }
   .figures:not(.four, .three) { grid-template-columns: repeat(4, 1fr); column-gap: 18px; }
   .figure dd { font-size: 21px; }
   [data-kind='win'] { padding-right: var(--safe-right); }
@@ -465,12 +473,12 @@ kbd { padding: 1px 6px; border: 1px solid var(--sheet-line); border-radius: 4px;
   .keepsake { grid-row: 1 / 5; width: 170px; margin: 0; }
 }
 
-/* iOS and iPadOS draw a blur under the status bar that reaches about twice as far as the
-   safe-area inset they report, so in the installed app keep the score row clear of it.
+/* iOS and iPadOS draw a blur under the status bar that reaches past the safe-area inset they
+   report: a few points past it on an iPhone (measured: gone by 65pt against an inset of 59),
+   about twice the much smaller inset on an iPad. Keep the score row clear of both.
    (Short landscape screens put the score row at the bottom instead.) */
 @media (display-mode: standalone) and (min-height: 501px) {
-  .hud { padding-top: calc(var(--safe-top) * 2 + 6px); }
-  .toast { top: calc(var(--safe-top) * 2 + 60px); }
+  :root { --clear-top: max(var(--safe-top) + 14px, min(var(--safe-top) * 2 + 6px, 56px)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

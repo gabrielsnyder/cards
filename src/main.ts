@@ -102,6 +102,21 @@ function recordWin(w: WinSummary): WinResult {
 
 let lastWin: WinResult | null = null;
 
+/** Room for the finale: between the status bar and the result sheet, or beside the sheet in landscape. */
+function finaleArea(): { x: number; y: number; w: number; h: number } {
+  const margin = 8;
+  const top = parseFloat(getComputedStyle($('.hud')).paddingTop) || margin;
+  const showing = !sheetWrap.hidden && sheetWrap.dataset.kind === 'win';
+  if (innerWidth > innerHeight) {
+    const w = innerWidth * (innerHeight < 500 ? 0.52 : 0.56);
+    return { x: margin, y: margin, w: w - margin * 2, h: innerHeight - margin * 2 };
+  }
+  // offsetTop ignores the sheet's opening animation, so this is where it will come to rest.
+  const medallion = 40;
+  const bottom = showing ? sheet.offsetTop - medallion : innerHeight * 0.55;
+  return { x: margin, y: top, w: innerWidth - margin * 2, h: bottom - margin - top };
+}
+
 const game = new Game($('#board'), settings, {
   hud(h) {
     $('#score').textContent = fmtNum(h.score);
@@ -131,6 +146,7 @@ const game = new Game($('#board'), settings, {
   finaleDone() {
     if (sheetWrap.hidden) winSheet();
   },
+  finaleArea,
   toast,
   thinking(on) {
     hintBtn.classList.toggle('thinking', on);

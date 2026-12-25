@@ -6,7 +6,7 @@ import {
 } from '../core/klondike';
 import type { Turn } from '../core/record';
 import { cardFaceCompactSVG, cardFaceSVG } from './cardFace';
-import { FINALE_SETTLE_MS, playFinale } from './finale';
+import { FINALE_SETTLE_MS, FinaleStage, playFinale } from './finale';
 import { CardPos, Geometry, Rect, computeGeometry, dropZone, layoutState } from './layout';
 import { SolverClient } from './solverClient';
 import { haptic, sfx } from './sound';
@@ -26,6 +26,8 @@ export interface GameEvents {
   won(w: WinSummary): void;
   /** Fired once the finale has played. */
   finaleDone(): void;
+  /** The part of the window the finale may fill, in client coordinates. */
+  finaleArea(): Rect;
   toast(msg: string): void;
   thinking(on: boolean): void;
 }
@@ -189,6 +191,7 @@ export class Game {
     this.stopFinale?.();
     this.stopFinale = null;
     this.board.classList.remove('won');
+    this.board.parentElement!.classList.remove('finale');
     this.state = this.base = deal(found.seed, drawCount);
     this.turns = [];
     this.history = [];
@@ -681,7 +684,7 @@ export class Game {
     this.ev.autoFinishAvailable(false);
     this.ev.stuck(false);
     const { moves, score, drawCount, seed } = this.state;
-    this.ev.won({ time: Math.round(this.elapsed), moves, score, drawCount, seed });
+    this.ev.won({ time: Math.floor(this.elapsed), moves, score, drawCount, seed });
     await wait(420);
     if (epoch !== this.epoch) return;
     sfx.win();
@@ -689,10 +692,17 @@ export class Game {
       const cards = [...this.els].map(([c, el]) => ({ el, from: { ...this.layout.get(c)!, w: this.geom.cw, h: this.geom.ch }, ring: suitOf(c), spoke: rankOf(c) - 1 }));
       this.zTimers.forEach((t) => clearTimeout(t));
       this.board.classList.add('won');
-      this.stopFinale = playFinale(cards, () => ({ width: this.board.clientWidth, height: this.board.clientHeight, cw: this.geom.cw, ch: this.geom.ch }));
+      this.board.parentElement!.classList.add('finale');
+      this.stopFinale = playFinale(cards, () => this.finaleStage());
       await wait(FINALE_SETTLE_MS);
     }
     if (epoch === this.epoch) this.ev.finaleDone();
+  }
+
+  private finaleStage(): FinaleStage {
+    const a = this.ev.finaleArea();
+    const b = this.board.getBoundingClientRect();
+    return { cx: a.x + a.w / 2 - b.x, cy: a.y + a.h / 2 - b.y, radius: Math.min(a.w, a.h) / 2, cw: this.geom.cw, ch: this.geom.ch };
   }
 }
 
