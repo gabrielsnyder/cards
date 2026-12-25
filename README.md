@@ -8,7 +8,7 @@ Classic Klondike solitaire as an installable, offline-capable web app.
 - Original court cards, table light that follows the time of day, and a rose-window finale.
 - Tap-to-move or drag, unlimited undo, draw 1 / draw 3, auto-finish, optional safe auto-play.
 - Stats per mode (win %, streaks, best time/moves/score), resume on reload, themes, left-handed layout.
-- Procedural SVG cards and synthesised sound. The one bundled asset is the typeface, Bigshot One (SIL Open Font License).
+- Procedural SVG cards and synthesised sound. The only bundled assets are two typefaces, Besley for the cards and Bigshot One for the interface (both SIL Open Font License).
 
 ## Develop
 

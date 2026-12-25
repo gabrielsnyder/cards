@@ -3,7 +3,7 @@
 .face-svg.red { color: var(--red); --foil: var(--ink); }
 .face-svg.black { color: var(--ink); --foil: var(--red); }
 .face-svg use { fill: currentColor; }
-.face-svg .idx { fill: currentColor; font-family: 'Bigshot One', Georgia, serif; font-variant-numeric: lining-nums; }
+.face-svg .idx { fill: currentColor; font-family: Besley, Georgia, serif; font-weight: 750; font-variant-numeric: lining-nums; }
 .face-svg .cut use { fill: none; stroke: var(--paper); }
 .court .suit { fill: currentColor; }
 .court .foil { fill: var(--foil); }

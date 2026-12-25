@@ -1,5 +1,12 @@
 @import './ui/cards.css';
 
+/* Besley sets the cards; Bigshot One sets everything around them. */
+@font-face {
+  font-family: Besley;
+  src: url('./assets/besley.woff2') format('woff2');
+  font-weight: 400 900;
+  font-display: block;
+}
 @font-face {
   font-family: 'Bigshot One';
   src: url('./assets/bigshot-one.woff2') format('woff2');
@@ -173,7 +180,7 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   background: rgba(0, 0, 0, 0.13);
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.2);
-  font-size: calc(var(--cw) * 0.44);
+  font: 600 calc(var(--cw) * 0.44) Besley, Georgia, serif;
 }
 .slot-f { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 0 0 calc(var(--cw) * 0.05) transparent; }
 .slot-f::after {
