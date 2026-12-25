@@ -1,7 +1,7 @@
 {
   "name": "Solitaire",
   "short_name": "Solitaire",
-  "description": "Classic Klondike solitaire with winnable deals, real hints and unlimited undo.",
+  "description": "Klondike, FreeCell and Hearts, with winnable deals, real hints and unlimited undo.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

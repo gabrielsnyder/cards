@@ -271,6 +271,43 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
   100% { opacity: 0; transform: scale(1.12); }
 }
 
+/* ───────────── card table: Hearts ───────────── */
+#board[data-game='hearts'] .card { transition-property: transform, opacity; }
+.card.gone { opacity: 0; pointer-events: none; }
+.front::after { content: ''; position: absolute; inset: 0; background: #1a2a26; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+.card.dim .front::after { opacity: 0.27; }
+.plate {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 200;
+  display: grid;
+  justify-items: center;
+  min-width: 68px;
+  padding: 5px 10px 4px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  line-height: 1.15;
+  transition: box-shadow 0.25s, opacity 0.4s;
+}
+.plate.turn { box-shadow: inset 0 0 0 1.5px var(--brass); }
+.plate-name { font-size: 15px; color: var(--brass); }
+.plate-score b { font-size: 18px; font-weight: 400; }
+.plate-score i { margin-left: 4px; font: 600 12.5px/1 var(--sans); color: #ffb3a8; }
+.plate-score i:empty { display: none; }
+.plate.took { animation: took 0.7s var(--ease); }
+@keyframes took { 25% { box-shadow: inset 0 0 0 1.5px #ff9d8f, 0 0 18px 2px rgba(255, 130, 110, 0.5); } }
+#board.won .plate { opacity: 0; }
+#board .pass-btn { top: var(--middle); bottom: auto; margin-top: -22px; z-index: 700; padding: 12px 22px; }
+.pass-btn:disabled { background: rgba(0, 0, 0, 0.24); color: var(--ui-fg); box-shadow: none; cursor: default; }
+.scores { font-size: 17px; }
+.scores div { align-items: baseline; padding: 10px 2px; }
+.scores dd { font-size: 24px; }
+.scores small { margin-right: 14px; font: 15px var(--sans); color: var(--sheet-muted); }
+[data-kind='win'] .scores div { padding: 5px 2px; }
+.scores .you dt { font-weight: 700; color: var(--accent); }
+
 /* See viewport.ts: the strip below the page shows only this colour. */
 [data-strip] { --safe-bottom: 0px; }
 [data-strip] .light::after { content: ''; position: absolute; inset: auto 0 0; height: 130px; background: linear-gradient(transparent, var(--felt-2)); }
@@ -382,7 +419,7 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 9px 0; border-bottom: 1px solid var(--sheet-line); font: 16px/1.35 var(--sans); }
 .row .sub { display: block; margin-top: 1px; color: var(--sheet-muted); font-size: 13.5px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--sheet-fill); }
-.seg button { min-width: 52px; padding: 8px 16px; border-radius: 7px; font: 600 15px/1.2 var(--sans); color: var(--sheet-muted); }
+.seg button { min-width: 52px; padding: 8px 12px; border-radius: 7px; font: 600 15px/1.2 var(--sans); color: var(--sheet-muted); }
 .seg button[aria-pressed='true'] { background: var(--sheet-bg); color: var(--sheet-fg); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
 .switch { position: relative; flex: none; width: 50px; height: 30px; border-radius: 15px; background: var(--sheet-line); transition: background 0.2s; }
 .switch::before { content: ''; position: absolute; inset: -8px; }
@@ -480,6 +517,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--sheet-line); border-radius: 4px;
   [data-kind='win'] .sheet { padding: 22px 22px 18px; }
   [data-kind='win'] .medallion { display: none; }
   .backs { grid-template-columns: repeat(5, 62px); }
+  .scores.ledger { margin: 4px 0 0; }
+  .ledger.scores div { padding: 4px 2px; }
+  .scores dd { font-size: 20px; }
   [data-kind='keepsake'] .sheet { display: grid; grid-template-columns: auto 1fr; column-gap: 28px; align-content: center; }
   .keepsake { grid-row: 1 / 5; width: 170px; margin: 0; }
 }

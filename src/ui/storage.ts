@@ -1,9 +1,10 @@
 import type { DrawCount, KState } from '../core/klondike';
 import type { Rules, SolitaireId } from '../core/rules';
+import { HeartsState, isValidHearts } from '../core/hearts';
 import { Turn, encodeTurns, isValidState, replay } from '../core/record';
 
 /** Every game on the shelf. */
-export type GameId = SolitaireId;
+export type GameId = SolitaireId | 'hearts';
 
 export interface Settings {
   game: GameId;
@@ -41,11 +42,13 @@ export interface ModeStats {
   bestMoves: number | null;
   bestScore: number | null;
   totalTime: number;
+  /** Hearts: hands in which the player took every point. */
+  moons?: number;
 }
 
-export type Mode = 'draw1' | 'draw3' | 'freecell';
+export type Mode = 'draw1' | 'draw3' | 'freecell' | 'hearts';
 export type Stats = Record<Mode, ModeStats>;
-export const modeOf = (game: SolitaireId, drawCount: DrawCount): Mode => (game === 'freecell' ? 'freecell' : drawCount === 1 ? 'draw1' : 'draw3');
+export const modeOf = (game: GameId, drawCount: DrawCount): Mode => (game !== 'klondike' ? game : drawCount === 1 ? 'draw1' : 'draw3');
 
 const emptyMode = (): ModeStats => ({ played: 0, won: 0, streak: 0, bestStreak: 0, bestTime: null, bestMoves: null, bestScore: null, totalTime: 0 });
 
@@ -62,7 +65,7 @@ export interface SavedGame {
 /** One finished deal, kept for the cabinet. */
 export interface WinRecord {
   /** Missing on wins from when Klondike was the only game. */
-  game?: SolitaireId;
+  game?: GameId;
   seed: number;
   drawCount: DrawCount;
   time: number;
@@ -104,7 +107,7 @@ export const saveSettings = (s: Settings) => write(KEY.settings, s);
 
 export function loadStats(): Stats {
   const s = read<Partial<Stats>>(KEY.stats) ?? {};
-  return { draw1: { ...emptyMode(), ...s.draw1 }, draw3: { ...emptyMode(), ...s.draw3 }, freecell: { ...emptyMode(), ...s.freecell } };
+  return { draw1: { ...emptyMode(), ...s.draw1 }, draw3: { ...emptyMode(), ...s.draw3 }, freecell: { ...emptyMode(), ...s.freecell }, hearts: { ...emptyMode(), ...s.hearts } };
 }
 export const saveStats = (s: Stats) => write(KEY.stats, s);
 export const resetStats = () => write(KEY.stats, {});
@@ -113,6 +116,14 @@ export const resetStats = () => write(KEY.stats, {});
 const gameKey = (id: SolitaireId): string => (id === 'klondike' ? KEY.game : `sol.game.${id}.v1`);
 
 interface GameFile { base: KState; turns: string; elapsed: number; verified: boolean }
+
+const HEARTS_KEY = 'sol.game.hearts.v1';
+export const saveHearts = (s: HeartsState): void => write(HEARTS_KEY, s);
+export const clearHearts = (): void => remove(HEARTS_KEY);
+export function loadHearts(): HeartsState | null {
+  const s = read<unknown>(HEARTS_KEY);
+  return isValidHearts(s) ? s : null;
+}
 
 export function saveGame(id: SolitaireId, g: SavedGame): void {
   write(gameKey(id), { base: g.base, turns: encodeTurns(g.turns), elapsed: g.elapsed, verified: g.verified } satisfies GameFile);

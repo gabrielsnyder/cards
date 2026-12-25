@@ -1,6 +1,6 @@
 # Solitaire
 
-Klondike and FreeCell as an installable, offline-capable web app.
+Klondike, FreeCell and Hearts as an installable, offline-capable web app.
 
 - **Winnable deals**: every deal is proven solvable by a solver (in a Web Worker) before it's shown. Toggleable.
 - **Real hints**: each hint is the next step of an actual winning line, and following hints stays on that line.
@@ -28,3 +28,5 @@ npm run build   # static site in dist/
 - `src/main.ts`: HUD, sheets (menu, settings, stats, win), keyboard.
 
 A new solitaire adds a rules module beside `klondike.ts` and `freecell.ts`, an entry in `rules.ts`, and a layout if it needs one. The table (`src/ui/game.ts`) plays anything that satisfies `Rules`.
+
+Hearts has its own table (`src/ui/heartsTable.ts`), rules (`src/core/hearts.ts`) and computer opponents (`src/core/heartsAI.ts`), who decide only from what a player in their seat could know.

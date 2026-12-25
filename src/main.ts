@@ -1,11 +1,13 @@
 import './styles.css';
 import type { DrawCount } from './core/klondike';
-import type { SolitaireId } from './core/rules';
+import { HeartsState } from './core/hearts';
 import { INKS, cardBackSVG, rosette, svgUrl } from './ui/cardBack';
 import { cardFaceCompactSVG, suitDefs } from './ui/cardFace';
 import { setDaylight } from './ui/daylight';
 import './ui/viewport';
 import { Game, GameEvents, WinSummary } from './ui/game';
+import { HeartsEvents, HeartsTable, PLAYERS } from './ui/heartsTable';
+import type { Table } from './ui/table';
 import { setSoundEnabled, tuneTo } from './ui/sound';
 import {
   GameId, Mode, ModeStats, Settings, WinRecord, addWin, loadSettings, loadStats, loadWins, modeOf, resetStats, saveSettings, saveStats,
@@ -29,6 +31,7 @@ const hintBtn = $<HTMLButtonElement>('#hintBtn');
 const GAMES: { id: GameId; name: string; card: number }[] = [
   { id: 'klondike', name: 'Klondike', card: 12 },
   { id: 'freecell', name: 'FreeCell', card: 36 },
+  { id: 'hearts', name: 'Hearts', card: 24 },
 ];
 const nameOf = (id: GameId): string => GAMES.find((g) => g.id === id)!.name;
 
@@ -75,9 +78,9 @@ function toast(msg: string): void {
 // ───────────────────────────── results ─────────────────────────────
 
 /** What was played, in words: only Klondike comes in two kinds. */
-const variant = (game: SolitaireId, draw: DrawCount): string => (game === 'klondike' ? `draw ${draw}` : nameOf(game));
+const variant = (game: GameId, draw: DrawCount): string => (game === 'klondike' ? `draw ${draw}` : nameOf(game));
 
-function recordLoss(game: SolitaireId, drawCount: DrawCount, time: number): void {
+function recordLoss(game: GameId, drawCount: DrawCount, time: number): void {
   const stats = loadStats();
   const m = stats[modeOf(game, drawCount)];
   m.played++;
@@ -127,7 +130,7 @@ function finaleArea(): { x: number; y: number; w: number; h: number } {
   return { x: margin, y: top, w: innerWidth - margin * 2, h: bottom - margin - top };
 }
 
-const events: GameEvents = {
+const events: GameEvents & HeartsEvents = {
   hud(h) {
     $('#score').textContent = fmtNum(settings.game === 'klondike' ? h.score : h.left);
     $('#moves').textContent = fmtNum(h.moves);
@@ -156,6 +159,16 @@ const events: GameEvents = {
   finaleDone() {
     if (sheetWrap.hidden) winSheet();
   },
+  heartsHud(h) {
+    $('#score').textContent = fmtNum(h.total);
+    $('#time').textContent = String(h.hand);
+    $('#moves').textContent = String(h.points);
+  },
+  heartsAbandoned() {
+    recordLoss('hearts', 1, 0);
+  },
+  heartsScored: recordHearts,
+  heartsScores: heartsSheet,
   finaleArea,
   toast,
   thinking(on) {
@@ -163,13 +176,15 @@ const events: GameEvents = {
   },
 };
 
-let game!: Game;
+let game!: Table;
 /** Put a game on the table, picking it up where it was left. */
 function openGame(): void {
-  $('#scoreLabel').textContent = settings.game === 'klondike' ? 'Score' : 'To go';
+  const labels = { klondike: ['Score', 'Time', 'Moves'], freecell: ['To go', 'Time', 'Moves'], hearts: ['Score', 'Hand', 'Taken'] }[settings.game];
+  document.querySelectorAll('.stat .label').forEach((el, i) => (el.textContent = labels[i]));
+  undoBtn.hidden = settings.game === 'hearts';
   finishBtn.hidden = true;
   banner.hidden = true;
-  game = new Game($('#board'), settings.game, settings, events);
+  game = settings.game === 'hearts' ? new HeartsTable($('#board'), settings, events) : new Game($('#board'), settings.game, settings, events);
   game.start();
 }
 openGame();
@@ -224,6 +239,24 @@ const medallion = (seed: number, ink: string): string => {
 const figure = (label: string, value: string, best = false): string =>
   `<div class="figure"><dt>${label}</dt><dd>${value}</dd>${best ? '<span class="best">New best</span>' : ''}</div>`;
 
+function recordHearts(s: HeartsState): void {
+  const stats = loadStats();
+  const m = stats.hearts;
+  if (s.points[0] === 26) m.moons = (m.moons ?? 0) + 1;
+  if (s.phase === 'gameOver') {
+    const won = s.totals[0] === Math.min(...s.totals);
+    m.played++;
+    m.streak = won ? m.streak + 1 : 0;
+    m.bestStreak = Math.max(m.bestStreak, m.streak);
+    if (won) {
+      m.won++;
+      m.bestScore = Math.min(m.bestScore ?? Infinity, s.totals[0]);
+      addWin({ game: 'hearts', seed: s.seed, drawCount: 1, time: 0, moves: s.history.length, score: s.totals[0], back: settings.back, at: Date.now() });
+    }
+  }
+  saveStats(stats);
+}
+
 function winSheet(): void {
   if (!lastWin) return;
   const { win: w, best, mode } = lastWin;
@@ -243,14 +276,36 @@ function winSheet(): void {
     </div>`, { kind: 'win', dismissable: false });
 }
 
+/** The score after each hand, and at the end of the game. */
+function heartsSheet(s: HeartsState): void {
+  const over = s.phase === 'gameOver';
+  const low = Math.min(...s.totals);
+  const winner = s.totals.indexOf(low);
+  const last = s.history[s.history.length - 1];
+  const moon = last.filter((p) => p === 26).length === 3 ? last.indexOf(0) : -1;
+  const title = over ? (winner ? `${PLAYERS[winner]} wins` : 'You won')
+    : moon >= 0 ? `${PLAYERS[moon]} shot the moon` : `Hand ${s.hand + 1}`;
+  const note = over ? `After ${s.history.length} hands`
+    : moon >= 0 ? 'Every point in one hand, so everyone else takes 26.' : 'Lowest score wins when someone reaches 100.';
+  const order = PLAYERS.map((_, i) => i).sort((a, b) => s.totals[a] - s.totals[b]);
+  openSheet(title, `
+    ${over && !winner ? medallion(s.seed, settings.back) : ''}
+    <h2>${title}</h2>
+    <p class="muted">${note}</p>
+    <dl class="ledger scores">${order.map((i) => `<div class="${i ? '' : 'you'}"><dt>${PLAYERS[i]}</dt><dd><small>+${last[i]}</small>${s.totals[i]}</dd></div>`).join('')}</dl>
+    <div class="actions">${over
+      ? '<button class="btn primary" data-action="deal">New game</button>'
+      : '<button class="btn primary" data-action="next-hand">Next hand</button>'}</div>`, { kind: over && !winner ? 'win' : 'scores', dismissable: false });
+}
+
 function menuSheet(): void {
   const won = loadWins().length;
   openSheet('Menu', `
     <div class="shelf">${GAMES.map((g) => `<button data-game="${g.id}" aria-pressed="${g.id === settings.game}"><span class="shelf-card">${cardFaceCompactSVG(g.card)}</span>${g.name}</button>`).join('')}</div>
     <p class="muted">Deal ${fmtDeal(current.seed)}${settings.game === 'klondike' ? `, draw ${current.drawCount}` : ''}${current.verified ? ', winnable' : ''}</p>
     <div class="menu-list">
-      <button data-action="new">New deal <small>${settings.game === 'klondike' ? `Draw ${settings.drawCount}` : ''}</small></button>
-      <button data-action="restart">Restart this deal</button>
+      <button data-action="new">${settings.game === 'hearts' ? 'New game' : 'New deal'} <small>${settings.game === 'klondike' ? `Draw ${settings.drawCount}` : ''}</small></button>
+      <button data-action="restart">Restart this ${settings.game === 'hearts' ? 'game' : 'deal'}</button>
       <button data-action="cabinet">Deals won <small>${won || ''}</small></button>
       <button data-action="stats">Statistics</button>
       <button data-action="settings">Settings</button>
@@ -287,7 +342,7 @@ function settingsSheet(): void {
     <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
 }
 
-const MODES: [Mode, string][] = [['draw1', 'Draw 1'], ['draw3', 'Draw 3'], ['freecell', 'FreeCell']];
+const MODES: [Mode, string][] = [['draw1', 'Draw 1'], ['draw3', 'Draw 3'], ['freecell', 'FreeCell'], ['hearts', 'Hearts']];
 
 function statsSheet(mode: Mode = modeOf(settings.game, settings.drawCount)): void {
   const m = loadStats()[mode];
@@ -302,10 +357,11 @@ function statsSheet(mode: Mode = modeOf(settings.game, settings.drawCount)): voi
       ${figure('Games', `${fmtNum(m.won)}<small> of ${fmtNum(m.played)}</small>`)}
       ${figure('Streak', fmtNum(m.streak))}
       ${figure('Best streak', fmtNum(m.bestStreak))}
+      ${mode === 'hearts' ? `${figure('Lowest score', fmtNum(m.bestScore))}${figure('Moons shot', fmtNum(m.moons ?? 0))}` : `
       ${figure('Best time', fmtTime(m.bestTime))}
       ${figure('Fewest moves', fmtNum(m.bestMoves))}
       ${mode === 'freecell' ? '' : figure('High score', fmtNum(m.bestScore))}
-      ${figure('Time played', fmtTime(Math.round(m.totalTime)))}
+      ${figure('Time played', fmtTime(Math.round(m.totalTime)))}`}
     </dl>
     <div class="actions">
       <button class="btn" data-action="reset-stats">Reset</button>
@@ -336,7 +392,7 @@ function keepsakeSheet(i: number): void {
     <div class="keepsake">${backImage(w)}</div>
     <h2>${fmtDeal(w.seed)}</h2>
     <p class="muted">Won ${date}, ${variant(w.game ?? 'klondike', w.drawCount)}</p>
-    <dl class="figures ${w.game === 'freecell' ? 'two' : 'three'}">${figure('Time', fmtTime(w.time))}${figure('Moves', fmtNum(w.moves))}${w.game === 'freecell' ? '' : figure('Score', fmtNum(w.score))}</dl>
+    <dl class="figures ${w.game && w.game !== 'klondike' ? 'two' : 'three'}">${w.game === 'hearts' ? figure('Score', fmtNum(w.score)) + figure('Hands', fmtNum(w.moves)) : `${figure('Time', fmtTime(w.time))}${figure('Moves', fmtNum(w.moves))}${w.game === 'freecell' ? '' : figure('Score', fmtNum(w.score))}`}</dl>
     <div class="actions">
       <button class="btn" data-action="cabinet">Back</button>
       <button class="btn primary" data-replay="${i}">Play it again</button>
@@ -344,6 +400,20 @@ function keepsakeSheet(i: number): void {
 }
 
 function helpSheet(): void {
+  if (settings.game === 'hearts') {
+    openSheet('How to play', `
+    <h2>How to play Hearts</h2>
+    <p>Take as few points as you can. Every heart you take is one point, and the queen of spades is thirteen. When someone reaches 100, the lowest score wins.</p>
+    <p>Each hand starts by passing three cards: left, then right, then across, then a hand with no pass.</p>
+    <p>The two of clubs leads. Follow the suit that was led if you can; if you can’t, play anything. The highest card of the suit led takes the trick, aces high, and leads the next.</p>
+    <p>Hearts can’t be led until one has been played on another suit, and no points can be played on the first trick.</p>
+    <p><b>Shooting the moon:</b> take all 26 points in one hand and everyone else gets 26 instead.</p>
+    <h3>Good to know</h3>
+    <p><b>Tap</b> a card to play it. Cards you can’t play are dimmed. <b>Hint</b> suggests what an opponent would do in your seat.</p>
+    <p>Pearl, Hoyle and Dot see only their own cards. They remember what has been played and work out the rest, as you do.</p>
+    <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
+    return;
+  }
   if (settings.game === 'freecell') {
     openSheet('How to play', `
     <h2>How to play FreeCell</h2>
@@ -398,7 +468,7 @@ function startOver(title: string, verb: string, start: () => void): void {
   else go();
 }
 
-const newDeal = () => startOver('Start a new deal?', 'New deal', () => void game.newGame());
+const newDeal = () => startOver(settings.game === 'hearts' ? 'Start a new game?' : 'Start a new deal?', settings.game === 'hearts' ? 'New game' : 'New deal', () => void game.newGame());
 
 // ───────────────────────────── input ─────────────────────────────
 
@@ -419,7 +489,11 @@ const ACTIONS: Record<string, () => void> = {
     closeSheet();
     void game.newGame();
   },
-  restart: () => startOver('Restart this deal?', 'Restart', () => game.restart()),
+  'next-hand': () => {
+    closeSheet();
+    if (game instanceof HeartsTable) void game.nextHand();
+  },
+  restart: () => startOver(settings.game === 'hearts' ? 'Restart this game?' : 'Restart this deal?', 'Restart', () => game.restart()),
   undo: () => game.undo(),
   hint: () => void game.hint(),
   stats: () => statsSheet(),

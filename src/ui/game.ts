@@ -7,6 +7,7 @@ import { FINALE_SETTLE_MS, FinaleStage, playFinale } from './finale';
 import { CardPos, Geometry, Rect, computeGeometry, dropZone, layoutState } from './layout';
 import { SolverClient } from './solverClient';
 import { haptic, sfx } from './sound';
+import type { Table } from './table';
 import { Settings, clearGame, loadGame, saveGame } from './storage';
 
 /** `left` is how many cards are still to go up. */
@@ -61,7 +62,7 @@ const DROP_OVERLAP = 0.15;
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-export class Game {
+export class Game implements Table {
   state!: KState;
   private base!: KState;
   private turns: Turn[] = [];
