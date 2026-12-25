@@ -1,6 +1,6 @@
 # Solitaire
 
-Classic Klondike solitaire as an installable, offline-capable web app.
+Klondike and FreeCell as an installable, offline-capable web app.
 
 - **Winnable deals**: every deal is proven solvable by a solver (in a Web Worker) before it's shown. Toggleable.
 - **Real hints**: each hint is the next step of an actual winning line, and following hints stays on that line.
@@ -27,4 +27,4 @@ npm run build   # static site in dist/
 - `src/sw.js`: service worker; each build precaches itself as one complete set.
 - `src/main.ts`: HUD, sheets (menu, settings, stats, win), keyboard.
 
-New solo games should add a rules module beside `klondike.ts`; the card art, sound, storage and sheet UI are reusable.
+A new solitaire adds a rules module beside `klondike.ts` and `freecell.ts`, an entry in `rules.ts`, and a layout if it needs one. The table (`src/ui/game.ts`) plays anything that satisfies `Rules`.

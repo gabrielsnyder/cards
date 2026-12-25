@@ -357,6 +357,15 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .sheet .colophon { margin: 14px 0 0; color: var(--sheet-muted); font-size: 12px; }
 .deal-id { white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
 
+@media (max-height: 500px) { .shelf .shelf-card { width: 50px; } }
+/* The shelf: choose a game by its card. */
+.shelf { display: flex; gap: 18px; margin-bottom: 14px; }
+.shelf button { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; font-size: 17px; color: var(--sheet-muted); }
+.shelf-card { display: block; width: 78px; aspect-ratio: 5 / 7; border-radius: 6px; overflow: hidden; background: var(--paper); box-shadow: 0 0 0 0.5px rgba(40, 30, 10, 0.35), 0 2px 7px rgba(0, 0, 0, 0.28); transition: transform 0.18s var(--ease); }
+.shelf button[aria-pressed='true'] { color: var(--sheet-fg); }
+.shelf button[aria-pressed='true'] .shelf-card { box-shadow: 0 0 0 2.5px var(--sheet-bg), 0 0 0 5px var(--accent); }
+.shelf button:active .shelf-card { transform: translateY(-3px); }
+
 .menu-list { display: flex; flex-direction: column; margin-top: 14px; border-top: 1px solid var(--sheet-line); }
 .menu-list button {
   display: flex;
@@ -395,6 +404,8 @@ button:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 .figure dd { margin: 2px 0 0; font-size: 27px; line-height: 1.2; font-variant-numeric: lining-nums tabular-nums; }
 .figure dd small { font-size: 17px; color: var(--sheet-muted); }
 .figure .best { font: 600 12.5px/1.4 var(--sans); color: var(--accent); }
+.figures.two { justify-content: center; }
+.figures.two .figure { align-items: center; }
 .figures.four, .figures.three { grid-template-columns: repeat(4, 1fr); column-gap: 8px; margin-top: 18px; border-top: 1px solid var(--sheet-line); }
 .figures.three { grid-template-columns: repeat(3, 1fr); }
 .figures.four .figure, .figures.three .figure { align-items: center; border: 0; }

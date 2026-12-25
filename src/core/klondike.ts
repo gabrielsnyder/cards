@@ -9,7 +9,8 @@ export type PileId =
   | 'stock'
   | 'waste'
   | 'f0' | 'f1' | 'f2' | 'f3'
-  | 't0' | 't1' | 't2' | 't3' | 't4' | 't5' | 't6';
+  | 'c0' | 'c1' | 'c2' | 'c3'
+  | 't0' | 't1' | 't2' | 't3' | 't4' | 't5' | 't6' | 't7';
 
 export const FOUNDATIONS: PileId[] = ['f0', 'f1', 'f2', 'f3'];
 export const TABLEAU: PileId[] = ['t0', 't1', 't2', 't3', 't4', 't5', 't6'];
@@ -29,6 +30,8 @@ export interface KState {
   score: number;
   moves: number;
   recycles: number;
+  /** Free cells, in the games that have them: each holds one card or none. */
+  cells?: Card[][];
 }
 
 export type Move =
@@ -78,6 +81,7 @@ export function cloneState(s: KState): KState {
     foundations: s.foundations.map((f) => f.slice()),
     tableau: s.tableau.map((t) => t.slice()),
     down: s.down.slice(),
+    ...(s.cells ? { cells: s.cells.map((c) => c.slice()) } : {}),
   };
 }
 
@@ -89,6 +93,7 @@ export function pileCards(s: KState, p: PileId): Card[] {
   if (p === 'stock') return s.stock;
   if (p === 'waste') return s.waste;
   if (isFoundation(p)) return s.foundations[pileIndex(p)];
+  if (p[0] === 'c') return s.cells![pileIndex(p)];
   return s.tableau[pileIndex(p)];
 }
 

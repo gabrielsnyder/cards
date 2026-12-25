@@ -1,13 +1,14 @@
 import './styles.css';
 import type { DrawCount } from './core/klondike';
+import type { SolitaireId } from './core/rules';
 import { INKS, cardBackSVG, rosette, svgUrl } from './ui/cardBack';
-import { suitDefs } from './ui/cardFace';
+import { cardFaceCompactSVG, suitDefs } from './ui/cardFace';
 import { setDaylight } from './ui/daylight';
 import './ui/viewport';
-import { Game, WinSummary } from './ui/game';
+import { Game, GameEvents, WinSummary } from './ui/game';
 import { setSoundEnabled, tuneTo } from './ui/sound';
 import {
-  ModeStats, Settings, WinRecord, addWin, loadSettings, loadStats, loadWins, resetStats, saveSettings, saveStats,
+  GameId, Mode, ModeStats, Settings, WinRecord, addWin, loadSettings, loadStats, loadWins, modeOf, resetStats, saveSettings, saveStats,
 } from './ui/storage';
 
 declare const __BUILD__: string;
@@ -24,7 +25,15 @@ const toastEl = $('#toast');
 const undoBtn = $<HTMLButtonElement>('#undoBtn');
 const hintBtn = $<HTMLButtonElement>('#hintBtn');
 
+/** The shelf: each game, and the card that stands for it. */
+const GAMES: { id: GameId; name: string; card: number }[] = [
+  { id: 'klondike', name: 'Klondike', card: 12 },
+  { id: 'freecell', name: 'FreeCell', card: 36 },
+];
+const nameOf = (id: GameId): string => GAMES.find((g) => g.id === id)!.name;
+
 let settings: Settings = loadSettings();
+if (!GAMES.some((g) => g.id === settings.game)) settings.game = 'klondike';
 let current = { seed: 0, verified: false, drawCount: 1 as DrawCount };
 
 function applyTheme(): void {
@@ -65,11 +74,12 @@ function toast(msg: string): void {
 
 // ───────────────────────────── results ─────────────────────────────
 
-const modeKey = (d: DrawCount): 'draw1' | 'draw3' => (d === 1 ? 'draw1' : 'draw3');
+/** What was played, in words: only Klondike comes in two kinds. */
+const variant = (game: SolitaireId, draw: DrawCount): string => (game === 'klondike' ? `draw ${draw}` : nameOf(game));
 
-function recordLoss(drawCount: DrawCount, time: number): void {
+function recordLoss(game: SolitaireId, drawCount: DrawCount, time: number): void {
   const stats = loadStats();
-  const m = stats[modeKey(drawCount)];
+  const m = stats[modeOf(game, drawCount)];
   m.played++;
   m.streak = 0;
   m.totalTime += time;
@@ -80,7 +90,7 @@ interface WinResult { win: WinSummary; best: { time: boolean; moves: boolean; sc
 
 function recordWin(w: WinSummary): WinResult {
   const stats = loadStats();
-  const m = stats[modeKey(w.drawCount)];
+  const m = stats[modeOf(w.game, w.drawCount)];
   const beats = {
     time: m.bestTime === null || w.time < m.bestTime,
     moves: m.bestMoves === null || w.moves < m.bestMoves,
@@ -117,9 +127,9 @@ function finaleArea(): { x: number; y: number; w: number; h: number } {
   return { x: margin, y: top, w: innerWidth - margin * 2, h: bottom - margin - top };
 }
 
-const game = new Game($('#board'), settings, {
+const events: GameEvents = {
   hud(h) {
-    $('#score').textContent = fmtNum(h.score);
+    $('#score').textContent = fmtNum(settings.game === 'klondike' ? h.score : h.left);
     $('#moves').textContent = fmtNum(h.moves);
     // The display face has digits of different widths; fixed cells keep the clock from jittering.
     $('#time').innerHTML = fmtTime(h.time).replace(/\d/g, '<i>$&</i>');
@@ -132,7 +142,7 @@ const game = new Game($('#board'), settings, {
     banner.hidden = !on;
   },
   abandoned(g) {
-    recordLoss(g.drawCount, g.time);
+    recordLoss(g.game, g.drawCount, g.time);
   },
   gameStarted(g) {
     current = g;
@@ -151,8 +161,27 @@ const game = new Game($('#board'), settings, {
   thinking(on) {
     hintBtn.classList.toggle('thinking', on);
   },
-});
-game.start();
+};
+
+let game!: Game;
+/** Put a game on the table, picking it up where it was left. */
+function openGame(): void {
+  $('#scoreLabel').textContent = settings.game === 'klondike' ? 'Score' : 'To go';
+  finishBtn.hidden = true;
+  banner.hidden = true;
+  game = new Game($('#board'), settings.game, settings, events);
+  game.start();
+}
+openGame();
+
+function switchGame(id: GameId): void {
+  closeSheet();
+  if (id === settings.game) return;
+  game.dispose();
+  settings = { ...settings, game: id };
+  saveSettings(settings);
+  openGame();
+}
 
 // ───────────────────────────── sheets ─────────────────────────────
 
@@ -201,11 +230,11 @@ function winSheet(): void {
   openSheet('You won', `
     ${medallion(w.seed, settings.back)}
     <h2>It came out.</h2>
-    <p class="muted">Deal ${fmtDeal(w.seed)}, draw ${w.drawCount}</p>
-    <dl class="figures four">
+    <p class="muted">Deal ${fmtDeal(w.seed)}, ${variant(w.game, w.drawCount)}</p>
+    <dl class="figures ${w.game === 'klondike' ? 'four' : 'three'}">
       ${figure('Time', fmtTime(w.time), best.time)}
       ${figure('Moves', fmtNum(w.moves), best.moves)}
-      ${figure('Score', fmtNum(w.score), best.score)}
+      ${w.game === 'klondike' ? figure('Score', fmtNum(w.score), best.score) : ''}
       ${figure('Streak', fmtNum(mode.streak))}
     </dl>
     <div class="actions">
@@ -217,10 +246,10 @@ function winSheet(): void {
 function menuSheet(): void {
   const won = loadWins().length;
   openSheet('Menu', `
-    <h2>Solitaire</h2>
-    <p class="muted">Deal ${fmtDeal(current.seed)}, draw ${current.drawCount}${current.verified ? ', winnable' : ''}</p>
+    <div class="shelf">${GAMES.map((g) => `<button data-game="${g.id}" aria-pressed="${g.id === settings.game}"><span class="shelf-card">${cardFaceCompactSVG(g.card)}</span>${g.name}</button>`).join('')}</div>
+    <p class="muted">Deal ${fmtDeal(current.seed)}${settings.game === 'klondike' ? `, draw ${current.drawCount}` : ''}${current.verified ? ', winnable' : ''}</p>
     <div class="menu-list">
-      <button data-action="new">New deal <small>Draw ${settings.drawCount}</small></button>
+      <button data-action="new">New deal <small>${settings.game === 'klondike' ? `Draw ${settings.drawCount}` : ''}</small></button>
       <button data-action="restart">Restart this deal</button>
       <button data-action="cabinet">Deals won <small>${won || ''}</small></button>
       <button data-action="stats">Statistics</button>
@@ -240,14 +269,14 @@ function settingsSheet(): void {
   openSheet('Settings', `
     <h2>Settings</h2>
     <h3>Play</h3>
-    <div class="row"><span>Draw<span class="sub">Cards turned from the stock at a time</span></span>
+    <div class="row"><span>Klondike draw<span class="sub">Cards turned from the stock at a time</span></span>
       <div class="seg">
         <button data-draw="1" aria-pressed="${settings.drawCount === 1}">1</button>
         <button data-draw="3" aria-pressed="${settings.drawCount === 3}">3</button>
       </div></div>
     ${sw('winnableOnly', 'Winnable deals only', 'Each deal is solved before you see it')}
     ${sw('autoPlay', 'Play up automatically', 'Moves cards to the foundations once nothing could still need them')}
-    ${sw('leftHanded', 'Left-handed', 'Stock on the right')}
+    ${sw('leftHanded', 'Left-handed', 'Puts the stock, or the free cells, on the right')}
     <h3>Table</h3>
     <div class="row"><span>Cloth</span><div class="swatches">${FELTS.map(([k, c]) => `<button class="swatch" style="background:${c}" data-felt="${k}" aria-pressed="${settings.felt === k}" aria-label="${cap(k)}"></button>`).join('')}</div></div>
     <div class="row"><span>Card backs<span class="sub">The engraving is different for every deal</span></span></div>
@@ -258,14 +287,15 @@ function settingsSheet(): void {
     <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
 }
 
-function statsSheet(mode: DrawCount = settings.drawCount): void {
-  const m = loadStats()[modeKey(mode)];
+const MODES: [Mode, string][] = [['draw1', 'Draw 1'], ['draw3', 'Draw 3'], ['freecell', 'FreeCell']];
+
+function statsSheet(mode: Mode = modeOf(settings.game, settings.drawCount)): void {
+  const m = loadStats()[mode];
   const pct = m.played ? Math.round((m.won / m.played) * 100) : 0;
   openSheet('Statistics', `
     <h2>Statistics</h2>
     <div class="seg">
-      <button data-statmode="1" aria-pressed="${mode === 1}">Draw 1</button>
-      <button data-statmode="3" aria-pressed="${mode === 3}">Draw 3</button>
+      ${MODES.map(([k, label]) => `<button data-statmode="${k}" aria-pressed="${mode === k}">${label}</button>`).join('')}
     </div>
     <dl class="figures">
       ${figure('Won', `${pct}<small>%</small>`)}
@@ -274,7 +304,7 @@ function statsSheet(mode: DrawCount = settings.drawCount): void {
       ${figure('Best streak', fmtNum(m.bestStreak))}
       ${figure('Best time', fmtTime(m.bestTime))}
       ${figure('Fewest moves', fmtNum(m.bestMoves))}
-      ${figure('High score', fmtNum(m.bestScore))}
+      ${mode === 'freecell' ? '' : figure('High score', fmtNum(m.bestScore))}
       ${figure('Time played', fmtTime(Math.round(m.totalTime)))}
     </dl>
     <div class="actions">
@@ -305,8 +335,8 @@ function keepsakeSheet(i: number): void {
   openSheet(`Deal ${w.seed}`, `
     <div class="keepsake">${backImage(w)}</div>
     <h2>${fmtDeal(w.seed)}</h2>
-    <p class="muted">Won ${date}, draw ${w.drawCount}</p>
-    <dl class="figures three">${figure('Time', fmtTime(w.time))}${figure('Moves', fmtNum(w.moves))}${figure('Score', fmtNum(w.score))}</dl>
+    <p class="muted">Won ${date}, ${variant(w.game ?? 'klondike', w.drawCount)}</p>
+    <dl class="figures ${w.game === 'freecell' ? 'two' : 'three'}">${figure('Time', fmtTime(w.time))}${figure('Moves', fmtNum(w.moves))}${w.game === 'freecell' ? '' : figure('Score', fmtNum(w.score))}</dl>
     <div class="actions">
       <button class="btn" data-action="cabinet">Back</button>
       <button class="btn primary" data-replay="${i}">Play it again</button>
@@ -314,10 +344,22 @@ function keepsakeSheet(i: number): void {
 }
 
 function helpSheet(): void {
+  if (settings.game === 'freecell') {
+    openSheet('How to play', `
+    <h2>How to play FreeCell</h2>
+    <p>Every card is face up from the start, so nothing is left to luck. Build each suit from Ace to King on the four foundations.</p>
+    <p>In the columns, build down in alternating colors. Any card or run can go into an empty column.</p>
+    <p>The four free cells each hold one card. They are also what lets you move a run: the more cells and columns you have empty, the longer the run you can move at once.</p>
+    <h3>Good to know</h3>
+    <p><b>Tap</b> a card to send it to its best spot; it goes to a free cell only when nothing better is open. Or <b>drag</b> it yourself. <b>Hint</b> shows the next move of a line that wins, when it can find one.</p>
+    <p>Keep cells empty as long as you can, and dig for the Aces and twos first.</p>
+    <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
+    return;
+  }
   openSheet('How to play', `
-    <h2>How to play</h2>
+    <h2>How to play Klondike</h2>
     <p>Build each suit from Ace to King on the four foundations.</p>
-    <p>In the seven columns, build down in alternating colours: a red 6 on a black 7. A run of cards moves together, and only a King can fill an empty column.</p>
+    <p>In the seven columns, build down in alternating colors: a red 6 on a black 7. A run of cards moves together, and only a King can fill an empty column.</p>
     <p>Tap the stock to turn cards. When it runs out, tap the empty place to turn the pile over and go through it again.</p>
     <h3>Good to know</h3>
     <p><b>Tap</b> a card to send it to its best spot, or <b>drag</b> it yourself. <b>Hint</b> shows the next move of a line that wins, when it can find one. <b>Undo</b> goes all the way back to the deal.</p>
@@ -387,7 +429,7 @@ const ACTIONS: Record<string, () => void> = {
   help: helpSheet,
   confirm: () => onConfirm?.(),
   dismiss: dismissSheet,
-  'reset-stats': () => ask('Reset statistics?', 'Clears wins, streaks and records for both modes. The deals you have won stay in the cabinet.', 'Reset', () => {
+  'reset-stats': () => ask('Reset statistics?', 'Clears wins, streaks and records for every game. The deals you have won stay in the cabinet.', 'Reset', () => {
     resetStats();
     statsSheet();
   }),
@@ -396,9 +438,10 @@ const ACTIONS: Record<string, () => void> = {
 document.addEventListener('click', (e) => {
   const t = (e.target as Element).closest<HTMLElement>('button, .scrim');
   if (!t) return;
-  const { action, toggle, draw, felt, back, statmode, win, replay } = t.dataset;
+  const { action, toggle, draw, felt, back, statmode, win, replay, game: pick } = t.dataset;
   if (t.classList.contains('scrim') && !dismissable) return;
   if (action) ACTIONS[action]();
+  else if (pick) switchGame(pick as GameId);
   else if (toggle) {
     const on = t.getAttribute('aria-checked') !== 'true';
     t.setAttribute('aria-checked', String(on));
@@ -408,6 +451,7 @@ document.addEventListener('click', (e) => {
     if (d === settings.drawCount) return;
     change({ drawCount: d });
     press(t);
+    if (settings.game !== 'klondike') return;
     if (game.inProgress) toast(`Draw ${d} starts with your next deal`);
     else if (!game.won) void game.newGame();
   } else if (felt) {
@@ -417,11 +461,14 @@ document.addEventListener('click', (e) => {
     change({ back });
     applyBack();
     press(t);
-  } else if (statmode) statsSheet(Number(statmode) as DrawCount);
+  } else if (statmode) statsSheet(statmode as Mode);
   else if (win) keepsakeSheet(Number(win));
   else if (replay) {
     const w = loadWins()[Number(replay)];
-    startOver('Play this deal again?', 'Deal it', () => void game.newGame({ seed: w.seed, drawCount: w.drawCount, verified: true }));
+    startOver('Play this deal again?', 'Deal it', () => {
+      if ((w.game ?? 'klondike') !== settings.game) switchGame(w.game ?? 'klondike');
+      void game.newGame({ seed: w.seed, drawCount: w.drawCount, verified: true });
+    });
   }
 });
 
@@ -482,4 +529,4 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
-if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
+if (import.meta.env.DEV) Object.defineProperty(window, '__game', { get: () => game });

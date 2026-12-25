@@ -1,7 +1,12 @@
 import type { DrawCount, KState } from '../core/klondike';
+import type { Rules, SolitaireId } from '../core/rules';
 import { Turn, encodeTurns, isValidState, replay } from '../core/record';
 
+/** Every game on the shelf. */
+export type GameId = SolitaireId;
+
 export interface Settings {
+  game: GameId;
   drawCount: DrawCount;
   winnableOnly: boolean;
   autoPlay: boolean;
@@ -15,6 +20,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  game: 'klondike',
   drawCount: 1,
   winnableOnly: true,
   autoPlay: false,
@@ -37,7 +43,9 @@ export interface ModeStats {
   totalTime: number;
 }
 
-export type Stats = Record<'draw1' | 'draw3', ModeStats>;
+export type Mode = 'draw1' | 'draw3' | 'freecell';
+export type Stats = Record<Mode, ModeStats>;
+export const modeOf = (game: SolitaireId, drawCount: DrawCount): Mode => (game === 'freecell' ? 'freecell' : drawCount === 1 ? 'draw1' : 'draw3');
 
 const emptyMode = (): ModeStats => ({ played: 0, won: 0, streak: 0, bestStreak: 0, bestTime: null, bestMoves: null, bestScore: null, totalTime: 0 });
 
@@ -53,6 +61,8 @@ export interface SavedGame {
 
 /** One finished deal, kept for the cabinet. */
 export interface WinRecord {
+  /** Missing on wins from when Klondike was the only game. */
+  game?: SolitaireId;
   seed: number;
   drawCount: DrawCount;
   time: number;
@@ -94,33 +104,37 @@ export const saveSettings = (s: Settings) => write(KEY.settings, s);
 
 export function loadStats(): Stats {
   const s = read<Partial<Stats>>(KEY.stats) ?? {};
-  return { draw1: { ...emptyMode(), ...s.draw1 }, draw3: { ...emptyMode(), ...s.draw3 } };
+  return { draw1: { ...emptyMode(), ...s.draw1 }, draw3: { ...emptyMode(), ...s.draw3 }, freecell: { ...emptyMode(), ...s.freecell } };
 }
 export const saveStats = (s: Stats) => write(KEY.stats, s);
-export const resetStats = () => write(KEY.stats, { draw1: emptyMode(), draw3: emptyMode() });
+export const resetStats = () => write(KEY.stats, {});
+
+/** Each game keeps its own place, so switching between them loses nothing. */
+const gameKey = (id: SolitaireId): string => (id === 'klondike' ? KEY.game : `sol.game.${id}.v1`);
 
 interface GameFile { base: KState; turns: string; elapsed: number; verified: boolean }
 
-export function saveGame(g: SavedGame): void {
-  write(KEY.game, { base: g.base, turns: encodeTurns(g.turns), elapsed: g.elapsed, verified: g.verified } satisfies GameFile);
-  remove(KEY.oldGame);
+export function saveGame(id: SolitaireId, g: SavedGame): void {
+  write(gameKey(id), { base: g.base, turns: encodeTurns(g.turns), elapsed: g.elapsed, verified: g.verified } satisfies GameFile);
+  if (id === 'klondike') remove(KEY.oldGame);
 }
 
-export function clearGame(): void {
-  remove(KEY.game);
-  remove(KEY.oldGame);
+export function clearGame(id: SolitaireId): void {
+  remove(gameKey(id));
+  if (id === 'klondike') remove(KEY.oldGame);
 }
 
-export function loadGame(): SavedGame | null {
-  const f = read<GameFile>(KEY.game);
-  if (f && isValidState(f.base) && typeof f.turns === 'string') {
-    const r = replay(f.base, f.turns);
+export function loadGame(rules: Rules): SavedGame | null {
+  const f = read<GameFile>(gameKey(rules.id));
+  if (f && isValidState(rules, f.base) && typeof f.turns === 'string') {
+    const r = replay(rules, f.base, f.turns);
     if (r) return { base: f.base, ...r, elapsed: Number(f.elapsed) || 0, verified: !!f.verified };
   }
+  if (rules.id !== 'klondike') return null;
   // Saves from before the record format held every past position in full.
   const old = read<{ state: KState; history?: KState[]; elapsed?: number; verified?: boolean; won?: boolean }>(KEY.oldGame);
-  if (old && !old.won && isValidState(old.state)) {
-    const history = (old.history ?? []).filter(isValidState);
+  if (old && !old.won && isValidState(rules, old.state)) {
+    const history = (old.history ?? []).filter((h) => isValidState(rules, h));
     return { base: old.state, turns: [], state: old.state, history, elapsed: Number(old.elapsed) || 0, verified: !!old.verified };
   }
   return null;

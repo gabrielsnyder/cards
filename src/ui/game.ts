@@ -1,10 +1,7 @@
 import { Card, randomSeed, rankOf, suitOf } from '../core/cards';
-import {
-  ALL_PILES, DrawCount, FOUNDATIONS, KState, Move, PileId, TABLEAU,
-  applyMove, autoCompleteStep, bestMoveFor, canAutoComplete, canDrop, canPickUp, deal,
-  isFoundation, isLegal, isStuck, isWon, legalMoves, pileCards, pileIndex, safeAutoplay,
-} from '../core/klondike';
+import { DrawCount, KState, Move, PileId, isFoundation, isWon, pileCards, pileIndex } from '../core/klondike';
 import type { Turn } from '../core/record';
+import { RULES, Rules, SolitaireId } from '../core/rules';
 import { cardFaceCompactSVG, cardFaceSVG } from './cardFace';
 import { FINALE_SETTLE_MS, FinaleStage, playFinale } from './finale';
 import { CardPos, Geometry, Rect, computeGeometry, dropZone, layoutState } from './layout';
@@ -12,15 +9,16 @@ import { SolverClient } from './solverClient';
 import { haptic, sfx } from './sound';
 import { Settings, clearGame, loadGame, saveGame } from './storage';
 
-export interface Hud { score: number; moves: number; time: number; canUndo: boolean }
-export interface WinSummary { time: number; moves: number; score: number; drawCount: DrawCount; seed: number }
+/** `left` is how many cards are still to go up. */
+export interface Hud { score: number; left: number; moves: number; time: number; canUndo: boolean }
+export interface WinSummary { game: SolitaireId; time: number; moves: number; score: number; drawCount: DrawCount; seed: number }
 
 export interface GameEvents {
   hud(h: Hud): void;
   autoFinishAvailable(on: boolean): void;
   stuck(on: boolean): void;
   /** A game was given up on: it had moves in it and wasn't won. */
-  abandoned(g: { drawCount: DrawCount; time: number }): void;
+  abandoned(g: { game: SolitaireId; drawCount: DrawCount; time: number }): void;
   gameStarted(g: { seed: number; verified: boolean; drawCount: DrawCount }): void;
   /** Fired the instant the last card lands, so the result is safe whatever happens next. */
   won(w: WinSummary): void;
@@ -89,7 +87,11 @@ export class Game {
   private paused = false;
   private tick = 0;
 
-  private solver = new SolverClient();
+  private rules: Rules;
+  private solver: SolverClient;
+  /** Everything attached outside the board, released together when the table is cleared. */
+  private life = new AbortController();
+  private observer: ResizeObserver;
   /** The rest of the winning line the last hint came from, while the player is still on it. */
   private line: { at: KState; moves: Move[] } | null = null;
   private hintTimer = 0;
@@ -97,15 +99,18 @@ export class Game {
   private ghost: HTMLElement;
   private stopFinale: (() => void) | null = null;
 
-  constructor(private board: HTMLElement, private settings: Settings, private ev: GameEvents) {
+  constructor(private board: HTMLElement, game: SolitaireId, private settings: Settings, private ev: GameEvents) {
+    this.rules = RULES[game];
+    this.solver = new SolverClient(game);
+    board.dataset.game = game;
     this.dropHint = this.div('drop-hint');
     this.ghost = this.div('hint-ghost');
-    for (const p of ALL_PILES) {
+    for (const p of this.rules.piles) {
       const slot = this.div(`slot slot-${p[0]}`);
       slot.dataset.pile = p;
       if (p === 'stock') slot.innerHTML = `<svg viewBox="0 0 24 24" class="recycle"><path d="M18.5 8.5A7.5 7.5 0 1 0 19.5 12"/><path d="M19 4v5h-5"/></svg>`;
       else if (isFoundation(p)) slot.innerHTML = '<span>A</span>';
-      else if (p[0] === 't') slot.innerHTML = '<span>K</span>';
+      else if (p[0] === 't' && game === 'klondike') slot.innerHTML = '<span>K</span>';
       this.slots.set(p, slot);
     }
     for (let c = 0; c < 52; c++) {
@@ -114,17 +119,19 @@ export class Game {
       el.innerHTML = '<div class="card-inner"><div class="face front"></div><div class="face back"></div></div>';
       this.els.set(c, el);
     }
-    board.addEventListener('pointerdown', this.onDown);
-    board.addEventListener('pointermove', this.onMove);
-    board.addEventListener('pointerup', this.onUp);
-    board.addEventListener('pointercancel', () => this.cancelPress());
-    board.addEventListener('contextmenu', (e) => e.preventDefault());
-    new ResizeObserver(() => this.resize()).observe(board);
+    const { signal } = this.life;
+    board.addEventListener('pointerdown', this.onDown, { signal });
+    board.addEventListener('pointermove', this.onMove, { signal });
+    board.addEventListener('pointerup', this.onUp, { signal });
+    board.addEventListener('pointercancel', () => this.cancelPress(), { signal });
+    board.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(board);
     document.addEventListener('visibilitychange', () => {
       this.syncClock();
       if (document.hidden) this.save();
-    });
-    window.addEventListener('pagehide', () => this.save());
+    }, { signal });
+    window.addEventListener('pagehide', () => this.save(), { signal });
     this.resize();
   }
 
@@ -137,8 +144,26 @@ export class Game {
 
   // ───────────────────────────── lifecycle ─────────────────────────────
 
+  /** Put the game away. Its place is saved, so it can be picked up again later. */
+  dispose(): void {
+    this.epoch++;
+    this.cancelPress();
+    this.clearHint();
+    this.save();
+    this.pauseClock();
+    this.phase = 'dealing';
+    this.life.abort();
+    this.observer.disconnect();
+    this.solver.close();
+    this.stopFinale?.();
+    this.zTimers.forEach((t) => clearTimeout(t));
+    this.board.classList.remove('won');
+    this.board.parentElement!.classList.remove('finale');
+    this.board.replaceChildren();
+  }
+
   start(): void {
-    const saved = loadGame();
+    const saved = loadGame(this.rules);
     if (!saved || isWon(saved.state)) {
       void this.newGame();
       return;
@@ -177,7 +202,7 @@ export class Game {
     this.clearHint();
     if (this.inProgress && !this.abandonedCounted) {
       this.abandonedCounted = true;
-      this.ev.abandoned({ drawCount: this.state.drawCount, time: this.time() });
+      this.ev.abandoned({ game: this.rules.id, drawCount: this.state.drawCount, time: this.time() });
     }
     this.phase = 'dealing';
     this.pauseClock();
@@ -192,7 +217,7 @@ export class Game {
     this.stopFinale = null;
     this.board.classList.remove('won');
     this.board.parentElement!.classList.remove('finale');
-    this.state = this.base = deal(found.seed, drawCount);
+    this.state = this.base = this.rules.deal(found.seed, drawCount);
     this.turns = [];
     this.history = [];
     this.line = null;
@@ -215,7 +240,7 @@ export class Game {
 
   private save(): void {
     if (!this.state || this.won) return;
-    saveGame({ base: this.base, turns: this.turns, state: this.state, history: this.history, elapsed: this.time(), verified: this.verified });
+    saveGame(this.rules.id, { base: this.base, turns: this.turns, state: this.state, history: this.history, elapsed: this.time(), verified: this.verified });
   }
 
   private prepareNext(): void {
@@ -236,14 +261,14 @@ export class Game {
     if (r.width === 0 || r.height === 0) return;
     this.cancelPress();
     this.clearHint();
-    this.geom = computeGeometry(r.width, r.height, this.settings.leftHanded);
+    this.geom = computeGeometry(r.width, r.height, this.settings.leftHanded, this.rules.id);
     this.board.style.setProperty('--cw', `${this.geom.cw}px`);
     this.board.style.setProperty('--ch', `${this.geom.ch}px`);
     this.board.style.setProperty('--radius', `${this.geom.radius}px`);
     document.documentElement.dataset.layout = this.geom.mode;
     this.drawFaces(this.geom.cw < 76);
     for (const [p, slot] of this.slots) {
-      const rect = this.geom.piles[p];
+      const rect = this.geom.piles[p]!;
       slot.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
     }
     if (this.state && !this.stopFinale) this.render(animate);
@@ -264,7 +289,7 @@ export class Game {
     bury(this.state.stock, 2);
     bury(this.state.waste, 4);
     this.state.foundations.forEach((f) => bury(f, 2));
-    for (const pile of ALL_PILES) {
+    for (const pile of this.rules.piles) {
       for (const c of pileCards(this.state, pile)) {
         const pos = this.layout.get(c)!;
         const el = this.els.get(c)!;
@@ -288,11 +313,11 @@ export class Game {
         }
       }
     }
-    this.slots.get('stock')!.classList.toggle('can-recycle', this.state.stock.length === 0 && this.state.waste.length > 0);
+    this.slots.get('stock')?.classList.toggle('can-recycle', this.state.stock.length === 0 && this.state.waste.length > 0);
   }
 
   private locate(c: Card): { pile: PileId; index: number } | null {
-    for (const p of ALL_PILES) {
+    for (const p of this.rules.piles) {
       const i = pileCards(this.state, p).indexOf(c);
       if (i >= 0) return { pile: p, index: i };
     }
@@ -304,8 +329,8 @@ export class Game {
       this.render(false);
       return;
     }
-    const stock = this.geom.piles.stock;
-    // Gather every card face down onto the stock.
+    const stock = this.geom.gather;
+    // Gather every card face down onto the stock, or into the middle where there is none.
     for (const [c, el] of this.els) {
       clearTimeout(this.zTimers.get(c));
       el.style.transitionDuration = '300ms';
@@ -320,10 +345,11 @@ export class Game {
     if (epoch !== this.epoch) return;
     // Deal row by row, like a person would.
     const delays = new Map<Card, number>();
-    const spacing = 36;
+    const columns = this.state.tableau;
+    const spacing = columns.flat().length > 30 ? 22 : 36;
     let k = 0;
-    for (let row = 0; row < 7; row++) {
-      for (let col = row; col < 7; col++) delays.set(this.state.tableau[col][row], k++ * spacing);
+    for (let row = 0; columns.some((t) => row < t.length); row++) {
+      for (const t of columns) if (row < t.length) delays.set(t[row], k++ * spacing);
     }
     sfx.deal(k, spacing / 1000);
     this.render(true, { delays, duration: 320 });
@@ -334,7 +360,7 @@ export class Game {
 
   /** Apply a player move (one undo step), then any automatic follow-ups. */
   private commit(m: Move, opts: { duration?: number } = {}): void {
-    if (this.phase !== 'playing' || !isLegal(this.state, m)) return;
+    if (this.phase !== 'playing' || !this.rules.isLegal(this.state, m)) return;
     this.clearHint();
     this.beginTurn();
     this.apply(m, opts.duration);
@@ -350,7 +376,7 @@ export class Game {
 
   private apply(m: Move, duration?: number): void {
     const before = this.state;
-    this.state = applyMove(before, m);
+    this.state = this.rules.applyMove(before, m);
     this.turns[this.turns.length - 1].push(m);
     this.line = this.line?.at === before && sameMove(this.line.moves[0], m) ? { at: this.state, moves: this.line.moves.slice(1) } : null;
     if (m.kind === 'draw') sfx.draw();
@@ -369,7 +395,7 @@ export class Game {
   /** A ring of light off a foundation as a card lands: brighter when the suit is complete. */
   private gleam(p: PileId, complete: boolean, delay: number): void {
     if (reducedMotion.matches) return;
-    const r = this.geom.piles[p];
+    const r = this.geom.piles[p]!;
     const el = this.div(complete ? 'gleam complete' : 'gleam');
     el.style.transform = place(r.x, r.y);
     el.style.setProperty('--delay', `${delay * 0.75}ms`);
@@ -381,7 +407,7 @@ export class Game {
       void this.onWin();
       return;
     }
-    const auto = userAction && this.settings.autoPlay ? safeAutoplay(this.state) : null;
+    const auto = userAction && this.settings.autoPlay ? this.rules.safeAutoplay(this.state) : null;
     if (auto) {
       this.phase = 'busy';
       const epoch = this.epoch;
@@ -393,8 +419,8 @@ export class Game {
       return;
     }
     this.phase = 'playing';
-    this.ev.autoFinishAvailable(canAutoComplete(this.state));
-    this.ev.stuck(isStuck(this.state));
+    this.ev.autoFinishAvailable(this.rules.canAutoComplete(this.state));
+    this.ev.stuck(this.rules.isStuck(this.state));
     this.emitHud();
     this.save();
   }
@@ -420,7 +446,7 @@ export class Game {
   }
 
   async autoFinish(): Promise<void> {
-    if (this.phase !== 'playing' || !canAutoComplete(this.state)) return;
+    if (this.phase !== 'playing' || !this.rules.canAutoComplete(this.state)) return;
     const epoch = this.epoch;
     this.cancelPress();
     this.clearHint();
@@ -428,7 +454,7 @@ export class Game {
     this.ev.autoFinishAvailable(false);
     this.beginTurn();
     let step = 0;
-    for (let m = autoCompleteStep(this.state); m; m = autoCompleteStep(this.state)) {
+    for (let m = this.rules.autoCompleteStep(this.state); m; m = this.rules.autoCompleteStep(this.state)) {
       this.apply(m, 220);
       await wait(Math.max(48, 115 - step++ * 4));
       if (epoch !== this.epoch) return;
@@ -457,12 +483,12 @@ export class Game {
       this.showHint(this.line.moves[0]);
       return;
     }
-    if (isStuck(asked)) {
+    if (this.rules.isStuck(asked)) {
       this.ev.stuck(true);
       return;
     }
     this.ev.toast('No winning line found from here. Undo may open one up.');
-    const moves = legalMoves(asked);
+    const moves = this.rules.legalMoves(asked);
     const move = moves.find((x) => x.kind === 'move' && isFoundation(x.to)) ?? moves.find((x) => x.kind === 'move' && x.from[0] !== 'f') ?? moves[0];
     if (move) this.showHint(move);
   }
@@ -472,16 +498,16 @@ export class Game {
     let target: Rect;
     if (m.kind === 'draw') {
       lit.push(this.els.get(this.state.stock[this.state.stock.length - 1])!);
-      target = this.geom.piles.waste;
+      target = this.geom.piles.waste!;
     } else if (m.kind === 'recycle') {
       lit.push(this.els.get(this.state.waste[this.state.waste.length - 1])!);
-      target = this.geom.piles.stock;
+      target = this.geom.piles.stock!;
     } else {
       const src = pileCards(this.state, m.from);
       for (const c of src.slice(src.length - m.count)) lit.push(this.els.get(c)!);
       const dst = pileCards(this.state, m.to);
       const top = dst[dst.length - 1];
-      target = this.geom.piles[m.to];
+      target = this.geom.piles[m.to]!;
       if (top !== undefined && m.to[0] === 't') target = { ...target, y: this.layout.get(top)!.y + this.geom.ch * this.geom.fan };
     }
     lit.forEach((e) => e.classList.add('hint-src'));
@@ -512,7 +538,7 @@ export class Game {
       this.drawOrRecycle();
       return;
     }
-    if (!canPickUp(this.state, loc.pile, loc.index)) return;
+    if (!this.rules.canPickUp(this.state, loc.pile, loc.index)) return;
     const cards = pileCards(this.state, loc.pile).slice(loc.index);
     this.press = {
       pointerId: e.pointerId, ...loc, cards,
@@ -614,8 +640,8 @@ export class Game {
     const r: Rect = { x: o.x + p.dx, y: o.y + p.dy + p.lift, w: cw, h: ch };
     let best: PileId | null = null;
     let bestArea = cw * ch * DROP_OVERLAP;
-    for (const to of [...FOUNDATIONS, ...TABLEAU]) {
-      if (to === p.pile || !canDrop(this.state, p.cards, to)) continue;
+    for (const to of this.rules.targets) {
+      if (to === p.pile || !this.rules.canDrop(this.state, p.cards, to)) continue;
       const area = overlap(r, dropZone(this.state, this.geom, to, this.layout));
       if (area > bestArea) {
         bestArea = area;
@@ -626,7 +652,7 @@ export class Game {
   }
 
   private tap(pile: PileId, index: number): void {
-    const m = bestMoveFor(this.state, pile, index);
+    const m = this.rules.bestMoveFor(this.state, pile, index);
     if (m) {
       this.commit(m);
       return;
@@ -670,7 +696,7 @@ export class Game {
 
   private emitHud(): void {
     if (!this.state) return;
-    this.ev.hud({ score: this.state.score, moves: this.state.moves, time: Math.floor(this.time()), canUndo: this.history.length > 0 && !this.won });
+    this.ev.hud({ score: this.state.score, left: 52 - this.state.foundations.reduce((n, f) => n + f.length, 0), moves: this.state.moves, time: Math.floor(this.time()), canUndo: this.history.length > 0 && !this.won });
   }
 
   // ─────────────────────────────── win ───────────────────────────────
@@ -679,12 +705,12 @@ export class Game {
     const epoch = this.epoch;
     this.phase = 'won';
     this.pauseClock();
-    clearGame();
+    clearGame(this.rules.id);
     this.emitHud();
     this.ev.autoFinishAvailable(false);
     this.ev.stuck(false);
     const { moves, score, drawCount, seed } = this.state;
-    this.ev.won({ time: Math.floor(this.elapsed), moves, score, drawCount, seed });
+    this.ev.won({ game: this.rules.id, time: Math.floor(this.elapsed), moves, score, drawCount, seed });
     await wait(420);
     if (epoch !== this.epoch) return;
     sfx.win();

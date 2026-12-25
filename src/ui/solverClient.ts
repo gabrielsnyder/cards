@@ -5,6 +5,7 @@
  */
 import { randomSeed } from '../core/cards';
 import type { DrawCount, KState, Move } from '../core/klondike';
+import type { SolitaireId } from '../core/rules';
 import type { DealReply, DealRequest, HintReply, HintRequest } from '../worker/solver.worker';
 
 type Unsent<T> = Omit<T, 'id'>;
@@ -25,6 +26,10 @@ class Channel<Req extends { id: number }, Reply extends { id: number }> {
         this.fail();
       }
     });
+  }
+
+  close(): void {
+    this.fail();
   }
 
   private spawn(): Worker {
@@ -49,6 +54,8 @@ class Channel<Req extends { id: number }, Reply extends { id: number }> {
 export interface FoundDeal { seed: number; verified: boolean }
 
 export class SolverClient {
+  constructor(private game: SolitaireId) {}
+
   private deals = new Channel<DealRequest, DealReply>();
   private hints = new Channel<HintRequest, HintReply>();
   /** At most one deal per mode is waiting or being searched for. */
@@ -58,7 +65,7 @@ export class SolverClient {
   prepare(drawCount: DrawCount): Promise<FoundDeal> {
     let p = this.ready.get(drawCount);
     if (!p) {
-      p = this.deals.ask({ type: 'deal', drawCount }).then((r) => r ?? { seed: randomSeed(), verified: false });
+      p = this.deals.ask({ type: 'deal', game: this.game, drawCount }).then((r) => r ?? { seed: randomSeed(), verified: false });
       this.ready.set(drawCount, p);
     }
     return p;
@@ -70,7 +77,12 @@ export class SolverClient {
     return p;
   }
 
+  close(): void {
+    this.deals.close();
+    this.hints.close();
+  }
+
   async winningLine(state: KState): Promise<Move[] | null> {
-    return (await this.hints.ask({ type: 'hint', state }))?.line ?? null;
+    return (await this.hints.ask({ type: 'hint', game: this.game, state }))?.line ?? null;
   }
 }

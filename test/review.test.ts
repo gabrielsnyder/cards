@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeCard, mulberry32 } from '../src/core/cards';
 import { KState, applyMove, bestMoveFor, deal, isStuck, isWon, legalMoves } from '../src/core/klondike';
 import { Turn, encodeTurns, isValidState, replay } from '../src/core/record';
+import { RULES } from '../src/core/rules';
 import { solve } from '../src/core/solver';
 import { columnOffsets, computeGeometry } from '../src/ui/layout';
 
@@ -62,7 +63,7 @@ describe('saved games', () => {
   it('replays to the same position with full undo history', () => {
     const turns = playout(11, 3, 150, () => false);
     const base = deal(11, 3);
-    const got = replay(base, encodeTurns(turns))!;
+    const got = replay(RULES.klondike, base, encodeTurns(turns))!;
     let s = base;
     turns.forEach((t, i) => {
       expect(got.history[i]).toEqual(s);
@@ -73,11 +74,11 @@ describe('saved games', () => {
   });
 
   it('rejects illegal records and malformed positions', () => {
-    expect(replay(deal(1, 1), 'r')).toBeNull();
-    expect(replay(deal(1, 1), 'nonsense')).toBeNull();
-    expect(isValidState(deal(1, 1))).toBe(true);
-    expect(isValidState(null)).toBe(false);
-    expect(isValidState({ ...deal(1, 1), stock: [] })).toBe(false);
+    expect(replay(RULES.klondike, deal(1, 1), 'r')).toBeNull();
+    expect(replay(RULES.klondike, deal(1, 1), 'nonsense')).toBeNull();
+    expect(isValidState(RULES.klondike, deal(1, 1))).toBe(true);
+    expect(isValidState(RULES.klondike, null)).toBe(false);
+    expect(isValidState(RULES.klondike, { ...deal(1, 1), stock: [] })).toBe(false);
   });
 });
 
