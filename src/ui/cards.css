@@ -1,0 +1,19 @@
+/* The deck: colours and line work shared by every card face. */
+.face-svg { display: block; width: 100%; height: 100%; }
+.face-svg.red { color: var(--red); --foil: var(--ink); }
+.face-svg.black { color: var(--ink); --foil: var(--red); }
+.face-svg use { fill: currentColor; }
+.face-svg .idx { fill: currentColor; font-family: Besley, Georgia, serif; font-weight: 750; font-variant-numeric: lining-nums; }
+.face-svg .cut use { fill: none; stroke: var(--paper); }
+.court .suit { fill: currentColor; }
+.court .foil { fill: var(--foil); }
+.court .gold { fill: var(--gold); }
+.court .hair { fill: var(--gold-pale); }
+.court .paper-fill { fill: var(--paper); }
+.court .lips { fill: var(--red); }
+.court .line { stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.court path.line:not(.suit, .foil, .gold, .hair, .paper-fill) { fill: none; }
+.court .g-line { fill: none; stroke: var(--gold); stroke-width: 1.4; }
+.court .g-line.thick { stroke-width: 3; }
+.court .stem { fill: none; stroke: var(--gold); stroke-width: 3; stroke-linecap: round; }
+.court .frame { fill: none; stroke: currentColor; stroke-width: 1.6; }

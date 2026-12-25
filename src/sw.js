@@ -1,18 +1,23 @@
-// Offline support. Pages load network-first so a new version shows up on the next
-// launch; hashed assets and icons are cache-first since their URLs never change.
-// __BUILD_ID__ is stamped in at build time so this file changes with every deploy:
-// that byte change is what makes an installed app notice the update.
+// Offline support. Each build installs as a complete, self-consistent set: the page plus every
+// file it needs, fetched past the HTTP cache. The page itself is still loaded network-first, so
+// a new deploy shows up on the next launch; hashed files never change, so they come from cache.
+// __BUILD_ID__ and __FILES__ are stamped in at build time. The id changes this file with every
+// deploy, which is what makes an installed app notice the update.
 const CACHE = 'solitaire-__BUILD_ID__';
-const CORE = ['./', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-180.png'];
+const FILES = __FILES__;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('solitaire-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -20,23 +25,18 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(
-    caches.open(CACHE).then(async (cache) => {
-      if (req.mode === 'navigate') {
-        try {
-          // Bypass the HTTP cache (GitHub Pages sets max-age=600) so a deploy shows up on the next launch.
-          const res = await fetch(req, { cache: 'no-cache' });
-          if (res.ok) cache.put('./', res.clone());
-          return res;
-        } catch {
-          return (await cache.match('./')) || Response.error();
-        }
-      }
-      const cached = await cache.match(req);
-      if (cached) return cached;
-      const res = await fetch(req);
-      if (res.ok) cache.put(req, res.clone());
-      return res;
-    }),
-  );
+  e.respondWith(req.mode === 'navigate' ? page(req) : file(req));
 });
+
+/** Network first, but don't keep a player waiting on a bad connection: the saved copy is fine. */
+async function page(req) {
+  const saved = await (await caches.open(CACHE)).match('./');
+  const fresh = fetch(req, { cache: 'no-cache' });
+  if (!saved) return fresh;
+  const slow = new Promise((resolve) => setTimeout(resolve, 3000, saved));
+  return Promise.race([fresh.then((r) => (r.ok ? r : saved)), slow]).catch(() => saved);
+}
+
+async function file(req) {
+  return (await (await caches.open(CACHE)).match(req)) || fetch(req);
+}

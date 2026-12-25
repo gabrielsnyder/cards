@@ -197,8 +197,8 @@ export function foundationTarget(s: KState, card: Card): PileId | null {
   return emptySlot;
 }
 
-/** Every legal move, used for hints and stuck detection. Excludes pointless shuffles. */
-export function legalMoves(s: KState): Move[] {
+/** Every legal move. Leaves out pointless shuffles unless asked for them. */
+export function legalMoves(s: KState, includePointless = false): Move[] {
   const out: Move[] = [];
   const sources: PileId[] = ['waste', ...TABLEAU, ...FOUNDATIONS];
   for (const from of sources) {
@@ -212,7 +212,7 @@ export function legalMoves(s: KState): Move[] {
         if (to === from) continue;
         if (isFoundation(from) && isFoundation(to)) continue;
         const m: Move = { kind: 'move', from, to, count };
-        if (isLegal(s, m) && !isPointless(s, m)) out.push(m);
+        if (isLegal(s, m) && (includePointless || !isPointless(s, m))) out.push(m);
       }
     }
   }
@@ -228,9 +228,10 @@ function isPointless(s: KState, m: Move & { kind: 'move' }): boolean {
   const index = src.length - m.count;
   const dst = s.tableau[pileIndex(m.to)];
   if (dst.length === 0 && index === 0) return true;
-  // Moving a run onto an identical-looking spot that doesn't reveal anything or free a card.
+  // Moving a run onto an identical-looking spot, unless that frees a card for the foundations.
   if (index > s.down[pileIndex(m.from)]) {
     const under = src[index - 1];
+    if (foundationTarget(s, under)) return false;
     const top = dst[dst.length - 1];
     if (dst.length > 0 && rankOf(under) === rankOf(top) && isRed(under) === isRed(top)) return true;
   }
@@ -337,41 +338,38 @@ export function reachableTalon(s: KState): Card[] {
 }
 
 /**
- * True when no move can make progress: nothing reaches a foundation, no face-down card
- * can be uncovered, and no talon card has anywhere to go. Shuffling runs back and forth
- * between columns doesn't count.
+ * True when no sequence of moves can make progress. Progress means turning a card face up,
+ * bringing a talon card into play, or getting more cards onto the foundations.
+ *
+ * Moves that merely rearrange (runs between columns, foundation cards coming back down) can
+ * set up progress several steps later, so this searches through them rather than judging the
+ * position by its immediate moves. If the search gets too big it says "not stuck": telling
+ * someone a live game is dead is the worse mistake.
  */
-export function isStuck(s: KState): boolean {
-  if (isWon(s)) return false;
-  for (const c of reachableTalon(s)) {
-    if (foundationTarget(s, c)) return false;
-    for (const t of TABLEAU) if (canDrop(s, [c], t)) return false;
-  }
-  for (let col = 0; col < 7; col++) {
-    const cards = s.tableau[col];
-    if (!cards.length) continue;
-    if (foundationTarget(s, cards[cards.length - 1])) return false;
-    for (let i = s.down[col]; i < cards.length; i++) {
-      const moving = cards.slice(i);
-      const reveals = i === s.down[col] && s.down[col] > 0;
-      const exposesFoundationCard = i > s.down[col] && foundationTarget(s, cards[i - 1]) !== null;
-      if (!reveals && !exposesFoundationCard) continue;
-      for (const t of TABLEAU) if (t !== TABLEAU[col] && canDrop(s, moving, t)) return false;
-    }
-  }
-  // A foundation card coming back down only helps if something can then land on it.
-  for (const f of s.foundations) {
-    if (!f.length) continue;
-    const c = f[f.length - 1];
-    for (const t of TABLEAU) {
-      if (!canDrop(s, [c], t)) continue;
-      const fits = (x: Card) => stacksOnTableau(x, c);
-      if (reachableTalon(s).some(fits)) return false;
-      for (let col = 0; col < 7; col++) {
-        const d = s.down[col];
-        const cards = s.tableau[col];
-        if (d > 0 && cards.length > d && fits(cards[d])) return false;
+export function isStuck(s0: KState, maxStates = 400): boolean {
+  if (isWon(s0)) return false;
+  const talon = reachableTalon(s0);
+  const total = (s: KState) => s.foundations.reduce((n, f) => n + f.length, 0);
+  const goal = total(s0);
+  const key = (s: KState) => s.tableau.map((t) => t.join()).sort().join('|');
+  const seen = new Set([key(s0)]);
+  const queue = [s0];
+  for (let q = 0; q < queue.length; q++) {
+    const s = queue[q];
+    if (talon.some((c) => foundationTarget(s, c) !== null || TABLEAU.some((t) => canDrop(s, [c], t)))) return false;
+    for (const m of legalMoves(s, true)) {
+      if (m.kind !== 'move' || m.from === 'waste') continue;
+      if (isTableau(m.from)) {
+        const col = pileIndex(m.from);
+        if (s.down[col] > 0 && s.tableau[col].length - m.count === s.down[col]) return false;
       }
+      const next = applyMove(s, m);
+      if (total(next) > goal) return false;
+      const k = key(next);
+      if (seen.has(k)) continue;
+      if (seen.size >= maxStates) return false;
+      seen.add(k);
+      queue.push(next);
     }
   }
   return true;

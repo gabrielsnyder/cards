@@ -12,6 +12,8 @@ export interface Geometry {
   wasteFanDx: number;
   wasteFanDy: number;
   leftHanded: boolean;
+  /** Offset between face-up cards in a column, as a fraction of card height. */
+  fan: number;
   /** 'top': stock and foundations above the tableau. 'side': in columns beside it (short landscape screens). */
   mode: 'top' | 'side';
 }
@@ -30,11 +32,12 @@ export function computeGeometry(W: number, H: number, leftHanded: boolean): Geom
 
 function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
   const portrait = H > W;
-  const padX = portrait ? 4 : Math.max(6, Math.min(24, W * 0.02));
-  const gapRatio = portrait ? 0.055 : 0.16;
+  const roomy = W >= 600;
+  const padX = portrait ? (roomy ? 22 : 4) : Math.max(6, Math.min(24, W * 0.02));
+  const gapRatio = portrait ? (roomy ? 0.1 : 0.055) : 0.16;
   let cw = (W - 2 * padX) / (7 + 6 * gapRatio);
   // Leave enough height for the top row plus a reasonably fanned tableau.
-  cw = Math.min(cw, H / (portrait ? 4.4 : 3.6) / 1.4, 132);
+  cw = Math.min(cw, H / (portrait ? 4.4 : 3.9) / 1.4, 132);
   const ch = cw * 1.4;
   const gap = cw * gapRatio;
   const totalW = 7 * cw + 6 * gap;
@@ -61,6 +64,8 @@ function topGeometry(W: number, H: number, leftHanded: boolean): Geometry {
     wasteFanDx: (leftHanded ? -1 : 1) * Math.min(cw * 0.36, (cw + gap) / 2.4),
     wasteFanDy: 0,
     leftHanded,
+    // A tall phone has height to spare: open the columns up so more of each card shows.
+    fan: portrait ? 0.31 : 0.27,
     mode: 'top',
   };
 }
@@ -117,24 +122,25 @@ function sideGeometry(W: number, H: number, leftHanded: boolean): Geometry {
     wasteFanDx: 0,
     wasteFanDy: ch * 0.2,
     leftHanded,
+    fan: 0.27,
     mode: 'side',
   };
 }
 
-/** Vertical offsets for a tableau column, compressed when the column would overflow. */
-export function columnOffsets(g: Geometry, down: number, total: number, extraUp = 0): { downDy: number; upDy: number } {
-  let downDy = g.ch * 0.1;
-  let upDy = g.ch * 0.27;
-  const up = total - down + extraUp;
+/**
+ * Vertical offsets for a tableau column. Roomy when there's space, tightened evenly when the
+ * column would run past the bottom, and never allowed to overflow.
+ */
+export function columnOffsets(g: Geometry, down: number, total: number): { downDy: number; upDy: number } {
+  const downDy = g.ch * 0.1;
+  const upDy = g.ch * g.fan;
+  const gapsUp = Math.max(0, total - down - 1);
   const avail = g.tableauBottom - g.piles.t0.y - g.ch;
-  const need = down * downDy + Math.max(0, up - 1) * upDy;
-  if (need > avail && need > 0) {
-    const k = avail / need;
-    downDy *= Math.max(k, 0.45);
-    upDy = Math.max(g.ch * 0.15, (avail - down * downDy) / Math.max(1, up - 1));
-    upDy = Math.min(upDy, g.ch * 0.27);
-  }
-  return { downDy, upDy };
+  if (down * downDy + gapsUp * upDy <= avail) return { downDy, upDy };
+  // Face-down cards carry no information, so they give up their space first.
+  const tightDown = g.ch * 0.045;
+  const room = (avail - down * tightDown) / Math.max(1, gapsUp);
+  return { downDy: tightDown, upDy: Math.max(0, Math.min(upDy, room)) };
 }
 
 /** Where every card should be for a given state. */
@@ -142,10 +148,7 @@ export function layoutState(s: KState, g: Geometry): Map<number, CardPos> {
   const out = new Map<number, CardPos>();
   const { piles } = g;
 
-  s.stock.forEach((c, i) => {
-    const d = Math.min(i, 24) * 0; // flat stack; depth conveyed by shadow
-    out.set(c, { x: piles.stock.x - d, y: piles.stock.y - d, z: 100 + i, faceUp: false });
-  });
+  s.stock.forEach((c, i) => out.set(c, { x: piles.stock.x, y: piles.stock.y, z: 100 + i, faceUp: false }));
 
   const fan = Math.min(s.wasteFan || 1, 3, s.waste.length);
   const firstFanned = s.waste.length - (s.drawCount === 3 ? fan : 1);

@@ -3,10 +3,12 @@
 Classic Klondike solitaire as an installable, offline-capable web app.
 
 - **Winnable deals**: every deal is proven solvable by a solver (in a Web Worker) before it's shown. Toggleable.
-- **Real hints**: the hint comes from an actual winning line from your current position, and the game tells you when no win can be found.
+- **Real hints**: each hint is the next step of an actual winning line, and following hints stays on that line.
+- **A back for every deal**: the deal number sets the gearing of an engraved rosette. Win a deal and its back is kept in the cabinet, where it can be dealt again.
+- Original court cards, table light that follows the time of day, and a rose-window finale.
 - Tap-to-move or drag, unlimited undo, draw 1 / draw 3, auto-finish, optional safe auto-play.
 - Stats per mode (win %, streaks, best time/moves/score), resume on reload, themes, left-handed layout.
-- Procedural SVG cards and synthesised sound: no image or audio assets.
+- Procedural SVG cards and synthesised sound. The one bundled asset is the typeface, Besley (SIL Open Font License).
 
 ## Develop
 
@@ -19,9 +21,10 @@ npm run build   # static site in dist/
 
 ## Structure
 
-- `src/core/`: game-agnostic cards and RNG, Klondike rules (pure functions), solver. No DOM.
+- `src/core/`: game-agnostic cards and RNG, Klondike rules (pure functions), solver, and the game record (saves are a replayable list of moves). No DOM.
 - `src/worker/`: solver worker (deal generation, hints).
-- `src/ui/`: renderer and input (`game.ts`), layout, card art, sound, storage.
+- `src/ui/`: renderer and input (`game.ts`), layout, card art (`cardFace.ts`, `courts.ts`, `cardBack.ts`), finale, sound, storage.
+- `src/sw.js`: service worker; each build precaches itself as one complete set.
 - `src/main.ts`: HUD, sheets (menu, settings, stats, win), keyboard.
 
 New solo games should add a rules module beside `klondike.ts`; the card art, sound, storage and sheet UI are reusable.

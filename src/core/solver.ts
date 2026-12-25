@@ -160,7 +160,7 @@ function applySafe(s: SState, steps: Step[]): void {
   }
 }
 
-function applyStep(s0: SState, st: Step, n: DrawCount, talon?: TalonOption): SState {
+function applyStep(s0: SState, st: Step, talon?: TalonOption): SState {
   const s = clone(s0);
   if (talon) {
     s.stock = talon.stock.slice();
@@ -179,7 +179,6 @@ function applyStep(s0: SState, st: Step, n: DrawCount, talon?: TalonOption): SSt
   }
   if (st.to === 'F') s.f[suitOf(moving[0])]++;
   else s.t[st.to].push(...moving);
-  void n;
   return s;
 }
 
@@ -218,8 +217,6 @@ function generate(s: SState, n: DrawCount): Candidate[] {
         if (s.down[i] > 0) {
           useful = true;
           priority = 70 + s.down[i];
-        } else if (idx > 0) {
-          useful = true;
         } else {
           // Whole column with nothing under it: only worth it when it lands on a card, emptying the column.
           useful = true;
@@ -342,7 +339,7 @@ export function solve(k: KState, maxNodes = 60000): SolveResult {
     if (!visited.has(key)) {
       visited.add(key);
       for (const cand of generate(s, n)) {
-        const ns = applyStep(s, cand.step, n, cand.talon);
+        const ns = applyStep(s, cand.step, cand.talon);
         path.push(cand.step);
         if (dfs(ns)) return true;
         path.pop();
@@ -357,7 +354,8 @@ export function solve(k: KState, maxNodes = 60000): SolveResult {
     if (!ok) return { status: 'exhausted', moves: [], nodes };
     return { status: 'solved', moves: toEngineMoves(k, path), nodes };
   } catch (e) {
-    if (e === LIMIT) return { status: 'limit', moves: [], nodes };
+    // The search recurses once per step; a device with a small worker stack counts as running out of room.
+    if (e === LIMIT || e instanceof RangeError) return { status: 'limit', moves: [], nodes };
     throw e;
   }
 }

@@ -1,15 +1,20 @@
 import './styles.css';
+import type { DrawCount } from './core/klondike';
+import { INKS, cardBackSVG, rosette, svgUrl } from './ui/cardBack';
+import { suitDefs } from './ui/cardFace';
+import { setDaylight } from './ui/daylight';
+import { Game, WinSummary } from './ui/game';
+import { setSoundEnabled, tuneTo } from './ui/sound';
+import {
+  ModeStats, Settings, WinRecord, addWin, loadSettings, loadStats, loadWins, resetStats, saveSettings, saveStats,
+} from './ui/storage';
 
 declare const __BUILD__: string;
-import { suitDefs } from './ui/cardFace';
-import { Game, WinSummary } from './ui/game';
-import { setSoundEnabled } from './ui/sound';
-import { ModeStats, Settings, loadSettings, loadStats, resetStats, saveSettings, saveStats } from './ui/storage';
 
 document.body.insertAdjacentHTML('afterbegin', suitDefs());
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
-const board = $('#board');
+const app = $('#app');
 const sheetWrap = $('#sheet');
 const sheet = sheetWrap.querySelector<HTMLElement>('.sheet')!;
 const banner = $('#banner');
@@ -19,37 +24,49 @@ const undoBtn = $<HTMLButtonElement>('#undoBtn');
 const hintBtn = $<HTMLButtonElement>('#hintBtn');
 
 let settings: Settings = loadSettings();
-let current = { seed: 0, verified: false, drawCount: 1 as 1 | 3 };
+let current = { seed: 0, verified: false, drawCount: 1 as DrawCount };
 
 function applyTheme(): void {
   const root = document.documentElement;
   root.dataset.felt = settings.felt;
-  root.dataset.back = settings.back;
   setSoundEnabled(settings.sound);
+  setDaylight(settings.daylight);
   $('.hud').classList.toggle('hidden', !settings.showStatus);
   const felt = getComputedStyle(root).getPropertyValue('--felt-2').trim();
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', felt || '#0d4a2f');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', felt);
+}
+
+/** Engrave the backs for the deal on the table. */
+function applyBack(): void {
+  document.documentElement.style.setProperty('--back', svgUrl(cardBackSVG(current.seed, settings.back)));
 }
 applyTheme();
 
+// ───────────────────────────── formatting ─────────────────────────────
+
 const fmtTime = (s: number | null): string => {
-  if (s === null) return '—';
+  if (s === null) return '–';
   const m = Math.floor(s / 60);
-  const sec = Math.floor(s % 60);
-  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const sec = pad(Math.floor(s % 60));
+  return m >= 60 ? `${Math.floor(m / 60)}:${pad(m % 60)}:${sec}` : `${m}:${sec}`;
 };
+const fmtNum = (n: number | null): string => (n === null ? '–' : n.toLocaleString('en-US'));
+const fmtDeal = (seed: number): string => `<span class="deal-id">No. ${fmtNum(seed)}</span>`;
 
 let toastTimer = 0;
 function toast(msg: string): void {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2800);
 }
 
-const modeKey = (d: 1 | 3): 'draw1' | 'draw3' => (d === 1 ? 'draw1' : 'draw3');
+// ───────────────────────────── results ─────────────────────────────
 
-function recordLoss(drawCount: 1 | 3, time: number): void {
+const modeKey = (d: DrawCount): 'draw1' | 'draw3' => (d === 1 ? 'draw1' : 'draw3');
+
+function recordLoss(drawCount: DrawCount, time: number): void {
   const stats = loadStats();
   const m = stats[modeKey(drawCount)];
   m.played++;
@@ -58,10 +75,12 @@ function recordLoss(drawCount: 1 | 3, time: number): void {
   saveStats(stats);
 }
 
-function recordWin(w: WinSummary): { time: boolean; moves: boolean; score: boolean; m: ModeStats } {
+interface WinResult { win: WinSummary; best: { time: boolean; moves: boolean; score: boolean }; mode: ModeStats }
+
+function recordWin(w: WinSummary): WinResult {
   const stats = loadStats();
   const m = stats[modeKey(w.drawCount)];
-  const best = {
+  const beats = {
     time: m.bestTime === null || w.time < m.bestTime,
     moves: m.bestMoves === null || w.moves < m.bestMoves,
     score: m.bestScore === null || w.score > m.bestScore,
@@ -71,21 +90,23 @@ function recordWin(w: WinSummary): { time: boolean; moves: boolean; score: boole
   m.streak++;
   m.bestStreak = Math.max(m.bestStreak, m.streak);
   m.totalTime += w.time;
-  if (best.time) m.bestTime = w.time;
-  if (best.moves) m.bestMoves = w.moves;
-  if (best.score) m.bestScore = w.score;
+  if (beats.time) m.bestTime = w.time;
+  if (beats.moves) m.bestMoves = w.moves;
+  if (beats.score) m.bestScore = w.score;
   saveStats(stats);
-  // First win in a mode isn't a "record"; only flag genuine improvements.
-  if (m.won === 1) return { time: false, moves: false, score: false, m };
-  return { ...best, m };
+  addWin({ ...w, back: settings.back, at: Date.now() });
+  // The first win in a mode isn't a record; only flag genuine improvements.
+  return { win: w, best: m.won > 1 ? beats : { time: false, moves: false, score: false }, mode: m };
 }
 
-const game = new Game(board, settings, {
+let lastWin: WinResult | null = null;
+
+const game = new Game($('#board'), settings, {
   hud(h) {
-    $('#score').textContent = String(h.score);
-    $('#moves').textContent = String(h.moves);
+    $('#score').textContent = fmtNum(h.score);
+    $('#moves').textContent = fmtNum(h.moves);
     $('#time').textContent = fmtTime(h.time);
-    undoBtn.disabled = !game?.canUndo;
+    undoBtn.disabled = !h.canUndo;
   },
   autoFinishAvailable(on) {
     finishBtn.hidden = !on;
@@ -93,31 +114,20 @@ const game = new Game(board, settings, {
   stuck(on) {
     banner.hidden = !on;
   },
-  win(w) {
-    banner.hidden = true;
-    undoBtn.disabled = true;
-    const r = recordWin(w);
-    game.markCounted();
-    openSheet(`
-      <div class="win-head">
-        <p class="big">You won</p>
-        <p class="muted">Deal <span class="deal-id">#${w.seed}</span> · Draw ${w.drawCount}</p>
-      </div>
-      <div class="stats-grid">
-        <div class="tile"><span>Time</span><b>${fmtTime(w.time)}${r.time ? '<span class="badge">BEST</span>' : ''}</b></div>
-        <div class="tile"><span>Moves</span><b>${w.moves}${r.moves ? '<span class="badge">BEST</span>' : ''}</b></div>
-        <div class="tile"><span>Score</span><b>${w.score}${r.score ? '<span class="badge">BEST</span>' : ''}</b></div>
-        <div class="tile"><span>Win streak</span><b>${r.m.streak}</b></div>
-      </div>
-      <div class="actions">
-        <button class="btn" data-action="stats">Statistics</button>
-        <button class="btn primary" data-action="new">New game</button>
-      </div>`, { dismissable: false });
+  abandoned(g) {
+    recordLoss(g.drawCount, g.time);
   },
   gameStarted(g) {
-    current = { seed: g.seed, verified: g.verified, drawCount: g.drawCount };
-    if (g.abandoned && !g.abandoned.counted) recordLoss(g.abandoned.state.drawCount, g.abandoned.elapsed);
-    undoBtn.disabled = true;
+    current = g;
+    lastWin = null;
+    applyBack();
+    tuneTo(g.seed);
+  },
+  won(w) {
+    lastWin = recordWin(w);
+  },
+  finaleDone() {
+    if (sheetWrap.hidden) winSheet();
   },
   toast,
   thinking(on) {
@@ -128,191 +138,290 @@ game.start();
 
 // ───────────────────────────── sheets ─────────────────────────────
 
-let sheetDismissable = true;
-function openSheet(html: string, opts: { dismissable?: boolean } = {}): void {
+let dismissable = true;
+let returnFocus: Element | null = null;
+
+function openSheet(label: string, html: string, opts: { kind?: string; dismissable?: boolean } = {}): void {
+  if (sheetWrap.hidden) returnFocus = document.activeElement;
   sheet.innerHTML = html;
-  sheetDismissable = opts.dismissable ?? true;
+  sheet.scrollTop = 0;
+  sheet.setAttribute('aria-label', label);
+  sheetWrap.dataset.kind = opts.kind ?? '';
+  dismissable = opts.dismissable ?? true;
   sheetWrap.hidden = false;
+  app.inert = true;
+  game.setPaused(true);
+  sheet.focus({ preventScroll: true });
 }
+
 function closeSheet(): void {
   sheetWrap.hidden = true;
+  app.inert = false;
+  game.setPaused(false);
+  if (returnFocus instanceof HTMLElement) returnFocus.blur();
+}
+
+/** Leave the current sheet. After a win that leads back to the result, not to an empty table. */
+function dismissSheet(): void {
+  if (game.won && lastWin && sheetWrap.dataset.kind !== 'win') winSheet();
+  else closeSheet();
+}
+
+const medallion = (seed: number, ink: string): string => {
+  const [c1, c2] = INKS[ink] ?? INKS.crimson;
+  return `<svg class="medallion" viewBox="0 0 200 200" aria-hidden="true"><defs><linearGradient id="seal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
+    <circle cx="100" cy="100" r="99" fill="var(--gold)"/><circle cx="100" cy="100" r="95" fill="url(#seal)"/>
+    <path d="${rosette(seed, 100, 100, 88)}" fill="none" stroke="#fbf3e0" stroke-width="1.1" opacity=".9"/><circle cx="100" cy="100" r="5" fill="#fbf3e0"/></svg>`;
+};
+
+const figure = (label: string, value: string, best = false): string =>
+  `<div class="figure"><dt>${label}</dt><dd>${value}</dd>${best ? '<span class="best">New best</span>' : ''}</div>`;
+
+function winSheet(): void {
+  if (!lastWin) return;
+  const { win: w, best, mode } = lastWin;
+  openSheet('You won', `
+    ${medallion(w.seed, settings.back)}
+    <h2>It came out.</h2>
+    <p class="muted">Deal ${fmtDeal(w.seed)}, draw ${w.drawCount}</p>
+    <dl class="figures four">
+      ${figure('Time', fmtTime(w.time), best.time)}
+      ${figure('Moves', fmtNum(w.moves), best.moves)}
+      ${figure('Score', fmtNum(w.score), best.score)}
+      ${figure('Streak', fmtNum(mode.streak))}
+    </dl>
+    <div class="actions">
+      <button class="btn" data-action="cabinet">Deals won</button>
+      <button class="btn primary" data-action="deal">Deal again</button>
+    </div>`, { kind: 'win', dismissable: false });
 }
 
 function menuSheet(): void {
-  openSheet(`
+  const won = loadWins().length;
+  openSheet('Menu', `
     <h2>Solitaire</h2>
+    <p class="muted">Deal ${fmtDeal(current.seed)}, draw ${current.drawCount}${current.verified ? ', winnable' : ''}</p>
     <div class="menu-list">
-      <button data-action="new">New game <small>Draw ${settings.drawCount}</small></button>
+      <button data-action="new">New deal <small>Draw ${settings.drawCount}</small></button>
       <button data-action="restart">Restart this deal</button>
+      <button data-action="cabinet">Deals won <small>${won || ''}</small></button>
       <button data-action="stats">Statistics</button>
       <button data-action="settings">Settings</button>
       <button data-action="help">How to play</button>
     </div>
-    <p class="muted">Deal <span class="deal-id">#${current.seed}</span> · Draw ${current.drawCount}${current.verified ? ' · Verified winnable' : ''}</p>
-    <p class="muted">Build ${__BUILD__}</p>`);
+    <p class="colophon">Build ${__BUILD__}</p>`);
 }
 
-const FELTS: [string, string][] = [['green', '#1b7a4b'], ['blue', '#1f5f8f'], ['burgundy', '#7f2236'], ['slate', '#3b4250'], ['sand', '#b48a55']];
-const BACKS: [string, string][] = [['crimson', '#b3202f'], ['navy', '#1f3f86'], ['forest', '#2f6b3e'], ['plum', '#6a2f86'], ['graphite', '#4a4f59']];
+const FELTS: [string, string][] = [['green', '#1d5a45'], ['blue', '#234f70'], ['burgundy', '#6a2433'], ['slate', '#3a414c'], ['sand', '#94714a']];
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 function settingsSheet(): void {
   const sw = (key: keyof Settings, label: string, sub = '') => `
-    <div class="row"><label>${label}${sub ? `<span class="sub">${sub}</span>` : ''}</label>
+    <div class="row"><span>${label}${sub ? `<span class="sub">${sub}</span>` : ''}</span>
     <button class="switch" role="switch" aria-checked="${settings[key]}" data-toggle="${key}" aria-label="${label}"></button></div>`;
-  openSheet(`
+  openSheet('Settings', `
     <h2>Settings</h2>
-    <h3>Game</h3>
-    <div class="row"><label>Draw<span class="sub">Cards turned from the stock at a time</span></label>
+    <h3>Play</h3>
+    <div class="row"><span>Draw<span class="sub">Cards turned from the stock at a time</span></span>
       <div class="seg">
         <button data-draw="1" aria-pressed="${settings.drawCount === 1}">1</button>
         <button data-draw="3" aria-pressed="${settings.drawCount === 3}">3</button>
       </div></div>
-    ${sw('winnableOnly', 'Winnable deals only', 'Every deal is checked by a solver first')}
-    ${sw('autoPlay', 'Auto-play to foundations', 'Moves cards up when nothing could still need them')}
-    ${sw('leftHanded', 'Left-handed layout', 'Stock on the right')}
+    ${sw('winnableOnly', 'Winnable deals only', 'Each deal is solved before you see it')}
+    ${sw('autoPlay', 'Play up automatically', 'Moves cards to the foundations once nothing could still need them')}
+    ${sw('leftHanded', 'Left-handed', 'Stock on the right')}
     <h3>Table</h3>
-    <div class="row"><label>Felt</label><div class="swatches">${FELTS.map(([k, c]) => `<button class="swatch" style="background:${c}" data-felt="${k}" aria-pressed="${settings.felt === k}" aria-label="${k}"></button>`).join('')}</div></div>
-    <div class="row"><label>Card back</label><div class="swatches">${BACKS.map(([k, c]) => `<button class="swatch cardback" style="background:${c}" data-back="${k}" aria-pressed="${settings.back === k}" aria-label="${k}"></button>`).join('')}</div></div>
+    <div class="row"><span>Cloth</span><div class="swatches">${FELTS.map(([k, c]) => `<button class="swatch" style="background:${c}" data-felt="${k}" aria-pressed="${settings.felt === k}" aria-label="${cap(k)}"></button>`).join('')}</div></div>
+    <div class="row"><span>Card backs<span class="sub">The engraving is different for every deal</span></span></div>
+    <div class="backs">${Object.keys(INKS).map((k) => `<button class="mini-back" data-back="${k}" aria-pressed="${settings.back === k}" aria-label="${cap(k)}">${cardBackSVG(current.seed, k).replace(/id="g"/, `id="g-${k}"`).replace(/url\(#g\)/g, `url(#g-${k})`)}</button>`).join('')}</div>
+    ${sw('daylight', 'Light follows the day', 'Morning sun, evening lamplight')}
     ${sw('sound', 'Sound')}
-    ${sw('showStatus', 'Show score and timer')}
-    <div class="actions"><button class="btn" data-action="close">Done</button></div>`);
+    ${sw('showStatus', 'Show score and time')}
+    <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
 }
 
-function statsSheet(mode: 1 | 3 = settings.drawCount): void {
+function statsSheet(mode: DrawCount = settings.drawCount): void {
   const m = loadStats()[modeKey(mode)];
   const pct = m.played ? Math.round((m.won / m.played) * 100) : 0;
-  openSheet(`
+  openSheet('Statistics', `
     <h2>Statistics</h2>
     <div class="seg">
       <button data-statmode="1" aria-pressed="${mode === 1}">Draw 1</button>
       <button data-statmode="3" aria-pressed="${mode === 3}">Draw 3</button>
     </div>
-    <div class="stats-grid">
-      <div class="tile"><span>Played</span><b>${m.played}</b></div>
-      <div class="tile"><span>Won</span><b>${m.won} <small class="muted">${pct}%</small></b></div>
-      <div class="tile"><span>Streak</span><b>${m.streak}</b></div>
-      <div class="tile"><span>Best streak</span><b>${m.bestStreak}</b></div>
-      <div class="tile"><span>Best time</span><b>${fmtTime(m.bestTime)}</b></div>
-      <div class="tile"><span>Fewest moves</span><b>${m.bestMoves ?? '—'}</b></div>
-      <div class="tile"><span>High score</span><b>${m.bestScore ?? '—'}</b></div>
-      <div class="tile"><span>Time played</span><b>${fmtTime(Math.round(m.totalTime))}</b></div>
-    </div>
+    <dl class="figures">
+      ${figure('Won', `${pct}<small>%</small>`)}
+      ${figure('Games', `${fmtNum(m.won)}<small> of ${fmtNum(m.played)}</small>`)}
+      ${figure('Streak', fmtNum(m.streak))}
+      ${figure('Best streak', fmtNum(m.bestStreak))}
+      ${figure('Best time', fmtTime(m.bestTime))}
+      ${figure('Fewest moves', fmtNum(m.bestMoves))}
+      ${figure('High score', fmtNum(m.bestScore))}
+      ${figure('Time played', fmtTime(Math.round(m.totalTime)))}
+    </dl>
     <div class="actions">
-      <button class="btn danger" data-action="reset-stats">Reset</button>
-      <button class="btn primary" data-action="close">Done</button>
+      <button class="btn" data-action="reset-stats">Reset</button>
+      <button class="btn primary" data-action="dismiss">Done</button>
     </div>`);
+}
+
+const backImage = (w: WinRecord): string => `<img alt="" loading="lazy" src="${svgUrl(cardBackSVG(w.seed, w.back)).slice(5, -2)}">`;
+
+/** Every deal won, shown by its back. */
+function cabinetSheet(all = false): void {
+  const wins = loadWins();
+  const shown = all ? wins.length : 24;
+  const items = wins.map((w, i) => ({ w, i })).reverse().slice(0, shown);
+  openSheet('Deals won', `
+    <h2>Deals won</h2>
+    <p class="muted">${wins.length ? 'Every deal has a back of its own, engraved from its number. Win one and it is kept here.' : 'Every deal has a back of its own, engraved from its number. Win one and it will be kept here.'}</p>
+    ${wins.length ? `<div class="cabinet">${items.map(({ w, i }) => `<button data-win="${i}" aria-label="Deal ${w.seed}">${backImage(w)}</button>`).join('')}</div>` : `<div class="cabinet empty">${'<span></span>'.repeat(4)}</div>`}
+    ${wins.length > shown ? `<div class="actions"><button class="btn" data-action="cabinet-all">Show all ${fmtNum(wins.length)}</button></div>` : ''}
+    <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
+}
+
+function keepsakeSheet(i: number): void {
+  const w = loadWins()[i];
+  if (!w) return;
+  const date = new Date(w.at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  openSheet(`Deal ${w.seed}`, `
+    <div class="keepsake">${backImage(w)}</div>
+    <h2>${fmtDeal(w.seed)}</h2>
+    <p class="muted">Won ${date}, draw ${w.drawCount}</p>
+    <dl class="figures three">${figure('Time', fmtTime(w.time))}${figure('Moves', fmtNum(w.moves))}${figure('Score', fmtNum(w.score))}</dl>
+    <div class="actions">
+      <button class="btn" data-action="cabinet">Back</button>
+      <button class="btn primary" data-replay="${i}">Play it again</button>
+    </div>`, { kind: 'keepsake' });
 }
 
 function helpSheet(): void {
-  openSheet(`
+  openSheet('How to play', `
     <h2>How to play</h2>
-    <p>Build each suit up from Ace to King on the four foundations at the top.</p>
-    <p>In the seven columns, stack cards downward in alternating colours: a red 6 on a black 7. Move a run of stacked cards together. Only a King can fill an empty column.</p>
-    <p>Tap the stock to turn cards over. When it runs out, tap the empty spot to turn the pile back over.</p>
-    <h3>Tips</h3>
-    <p><b>Tap</b> a card to send it to the best spot, or <b>drag</b> it where you want it. <b>Hint</b> shows a move from a real winning line, and tells you when there's no way to win from where you are.</p>
-    <p class="muted">Keyboard: <kbd>Space</kbd> draw · <kbd>Z</kbd> undo · <kbd>H</kbd> hint · <kbd>N</kbd> new game</p>
+    <p>Build each suit from Ace to King on the four foundations.</p>
+    <p>In the seven columns, build down in alternating colours: a red 6 on a black 7. A run of cards moves together, and only a King can fill an empty column.</p>
+    <p>Tap the stock to turn cards. When it runs out, tap the empty place to turn the pile over and go through it again.</p>
+    <h3>Good to know</h3>
+    <p><b>Tap</b> a card to send it to its best spot, or <b>drag</b> it yourself. <b>Hint</b> shows the next move of a line that wins, when it can find one. <b>Undo</b> goes all the way back to the deal.</p>
     <h3>Scoring</h3>
-    <p class="muted">+10 to a foundation · +5 waste to column · +5 turning a card face up · −15 foundation back to column · −100 recycling the stock (−20 in Draw 3)</p>
-    <div class="actions"><button class="btn primary" data-action="close">Got it</button></div>`);
+    <dl class="ledger">
+      <div><dt>To a foundation</dt><dd>+10</dd></div>
+      <div><dt>Waste to a column</dt><dd>+5</dd></div>
+      <div><dt>Turning a card face up</dt><dd>+5</dd></div>
+      <div><dt>Foundation back to a column</dt><dd>−15</dd></div>
+      <div><dt>Turning the stock over</dt><dd>−100</dd></div>
+      <div><dt>The same, in Draw 3</dt><dd>−20</dd></div>
+    </dl>
+    <p class="muted keys">Keys: <kbd>Space</kbd> draw, <kbd>Z</kbd> undo, <kbd>H</kbd> hint, <kbd>N</kbd> new deal</p>
+    <div class="actions"><button class="btn primary" data-action="dismiss">Done</button></div>`);
 }
 
-function persist(): void {
-  saveSettings(settings);
-  game.settings = settings;
-  applyTheme();
-}
-
-function confirmNew(): void {
-  if (!game.inProgress) {
-    closeSheet();
-    void game.newGame();
-    return;
-  }
-  openSheet(`
-    <h2>Start a new game?</h2>
-    <p class="muted">The current game will count as a loss in your statistics.</p>
+/** Do something that gives up the current game, asking first if there's a game to lose. */
+let onConfirm: (() => void) | null = null;
+function ask(title: string, detail: string, verb: string, then: () => void): void {
+  onConfirm = then;
+  openSheet(title, `
+    <h2>${title}</h2>
+    <p class="muted">${detail}</p>
     <div class="actions">
-      <button class="btn" data-action="close">Keep playing</button>
-      <button class="btn primary" data-action="new-confirmed">New game</button>
-    </div>`);
+      <button class="btn" data-action="dismiss">Cancel</button>
+      <button class="btn primary" data-action="confirm">${verb}</button>
+    </div>`, { kind: 'ask' });
 }
+
+function startOver(title: string, verb: string, start: () => void): void {
+  const go = () => {
+    closeSheet();
+    start();
+  };
+  if (game.inProgress) ask(title, 'The game on the table will count as a loss.', verb, go);
+  else go();
+}
+
+const newDeal = () => startOver('Start a new deal?', 'New deal', () => void game.newGame());
 
 // ───────────────────────────── input ─────────────────────────────
+
+function change(patch: Partial<Settings>): void {
+  settings = { ...settings, ...patch };
+  saveSettings(settings);
+  applyTheme();
+  game.settingsChanged(settings);
+}
+
+const press = (t: HTMLElement) => t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
+
+const ACTIONS: Record<string, () => void> = {
+  menu: menuSheet,
+  new: newDeal,
+  deal: newDeal,
+  restart: () => startOver('Restart this deal?', 'Restart', () => game.restart()),
+  undo: () => game.undo(),
+  hint: () => void game.hint(),
+  stats: () => statsSheet(),
+  cabinet: () => cabinetSheet(),
+  'cabinet-all': () => cabinetSheet(true),
+  settings: settingsSheet,
+  help: helpSheet,
+  confirm: () => onConfirm?.(),
+  dismiss: dismissSheet,
+  'reset-stats': () => ask('Reset statistics?', 'Clears wins, streaks and records for both modes. The deals you have won stay in the cabinet.', 'Reset', () => {
+    resetStats();
+    statsSheet();
+  }),
+};
 
 document.addEventListener('click', (e) => {
   const t = (e.target as Element).closest<HTMLElement>('button, .scrim');
   if (!t) return;
-  const a = t.dataset.action;
-  if (a === 'close') {
-    if (t.classList.contains('scrim') && !sheetDismissable) return;
-    closeSheet();
-  } else if (a === 'menu') menuSheet();
-  else if (a === 'new') {
-    if (!sheetWrap.hidden && !sheetDismissable) {
-      closeSheet();
-      void game.newGame();
-    } else confirmNew();
-  } else if (a === 'new-confirmed') {
-    closeSheet();
-    void game.newGame();
-  } else if (a === 'restart') {
-    closeSheet();
-    game.restart();
-  } else if (a === 'undo') game.undo();
-  else if (a === 'hint') void game.hint();
-  else if (a === 'stats') statsSheet();
-  else if (a === 'settings') settingsSheet();
-  else if (a === 'help') helpSheet();
-  else if (a === 'reset-stats') {
-    if (confirm('Reset all statistics?')) {
-      resetStats();
-      statsSheet();
-    }
-  } else if (t.dataset.toggle) {
-    const key = t.dataset.toggle as keyof Settings;
-    (settings as unknown as Record<string, unknown>)[key] = !settings[key];
-    t.setAttribute('aria-checked', String(settings[key]));
-    persist();
-    if (key === 'leftHanded' || key === 'winnableOnly') game.settingsChanged();
-  } else if (t.dataset.draw) {
-    const d = Number(t.dataset.draw) as 1 | 3;
+  const { action, toggle, draw, felt, back, statmode, win, replay } = t.dataset;
+  if (t.classList.contains('scrim') && !dismissable) return;
+  if (action) ACTIONS[action]();
+  else if (toggle) {
+    const on = t.getAttribute('aria-checked') !== 'true';
+    t.setAttribute('aria-checked', String(on));
+    change({ [toggle]: on });
+  } else if (draw) {
+    const d = Number(draw) as DrawCount;
     if (d === settings.drawCount) return;
-    settings = { ...settings, drawCount: d };
-    persist();
-    game.settingsChanged();
-    t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
-    if (!game.inProgress) void game.newGame();
-    else toast(`Draw ${d} starts with your next game`);
-  } else if (t.dataset.felt) {
-    settings = { ...settings, felt: t.dataset.felt };
-    persist();
-    t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
-  } else if (t.dataset.back) {
-    settings = { ...settings, back: t.dataset.back };
-    persist();
-    t.parentElement!.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === t)));
-  } else if (t.dataset.statmode) statsSheet(Number(t.dataset.statmode) as 1 | 3);
+    change({ drawCount: d });
+    press(t);
+    if (game.inProgress) toast(`Draw ${d} starts with your next deal`);
+    else if (!game.won) void game.newGame();
+  } else if (felt) {
+    change({ felt });
+    press(t);
+  } else if (back) {
+    change({ back });
+    applyBack();
+    press(t);
+  } else if (statmode) statsSheet(Number(statmode) as DrawCount);
+  else if (win) keepsakeSheet(Number(win));
+  else if (replay) {
+    const w = loadWins()[Number(replay)];
+    startOver('Play this deal again?', 'Deal it', () => void game.newGame({ seed: w.seed, drawCount: w.drawCount, verified: true }));
+  }
 });
 
 finishBtn.addEventListener('click', () => void game.autoFinish());
 
 document.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
   if (!sheetWrap.hidden) {
-    if (e.key === 'Escape' && sheetDismissable) closeSheet();
+    if (k === 'escape' && dismissable) dismissSheet();
     return;
   }
   if (e.metaKey || e.ctrlKey) {
-    if (e.key.toLowerCase() === 'z') {
+    if (k === 'z') {
       e.preventDefault();
       game.undo();
     }
     return;
   }
-  const k = e.key.toLowerCase();
+  if (k === ' ' && document.activeElement instanceof HTMLButtonElement && document.activeElement.matches(':focus-visible')) return;
   if (k === 'z' || k === 'u' || k === 'backspace') game.undo();
   else if (k === 'h') void game.hint();
-  else if (k === 'n') confirmNew();
+  else if (k === 'n') newDeal();
   else if (k === ' ' || k === 'd') {
     e.preventDefault();
     game.drawOrRecycle();
@@ -340,7 +449,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return; // first install, already on the latest build
-    if (!game.inProgress || performance.now() - resumedAt < 15000) reload();
+    if ((!game.inProgress && sheetWrap.hidden) || performance.now() - resumedAt < 15000) reload();
     else pendingReload = true;
   });
   document.addEventListener('visibilitychange', () => {

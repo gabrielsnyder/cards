@@ -1,27 +1,37 @@
-import { Card, rankOf } from '../core/cards';
+import { Card, randomSeed, rankOf, suitOf } from '../core/cards';
 import {
-  ALL_PILES, FOUNDATIONS, KState, Move, PileId, TABLEAU,
+  ALL_PILES, DrawCount, FOUNDATIONS, KState, Move, PileId, TABLEAU,
   applyMove, autoCompleteStep, bestMoveFor, canAutoComplete, canDrop, canPickUp, deal,
   isFoundation, isLegal, isStuck, isWon, legalMoves, pileCards, pileIndex, safeAutoplay,
 } from '../core/klondike';
+import type { Turn } from '../core/record';
 import { cardFaceCompactSVG, cardFaceSVG } from './cardFace';
+import { FINALE_SETTLE_MS, playFinale } from './finale';
 import { CardPos, Geometry, Rect, computeGeometry, dropZone, layoutState } from './layout';
-import { haptic, sfx, unlockAudio } from './sound';
-import { SavedGame, Settings, loadGame, saveGame } from './storage';
-import type { WorkerRequest, WorkerResponse } from '../worker/solver.worker';
+import { SolverClient } from './solverClient';
+import { haptic, sfx } from './sound';
+import { Settings, clearGame, loadGame, saveGame } from './storage';
 
-export interface Hud { score: number; moves: number; time: number }
-export interface WinSummary { time: number; moves: number; score: number; drawCount: 1 | 3; seed: number }
+export interface Hud { score: number; moves: number; time: number; canUndo: boolean }
+export interface WinSummary { time: number; moves: number; score: number; drawCount: DrawCount; seed: number }
 
 export interface GameEvents {
   hud(h: Hud): void;
   autoFinishAvailable(on: boolean): void;
   stuck(on: boolean): void;
-  win(w: WinSummary): void;
-  gameStarted(g: { seed: number; verified: boolean; drawCount: 1 | 3; resumed: boolean; abandoned: SavedGame | null }): void;
+  /** A game was given up on: it had moves in it and wasn't won. */
+  abandoned(g: { drawCount: DrawCount; time: number }): void;
+  gameStarted(g: { seed: number; verified: boolean; drawCount: DrawCount }): void;
+  /** Fired the instant the last card lands, so the result is safe whatever happens next. */
+  won(w: WinSummary): void;
+  /** Fired once the finale has played. */
+  finaleDone(): void;
   toast(msg: string): void;
   thinking(on: boolean): void;
 }
+
+/** dealing: cards are being laid out. busy: automatic moves are running. */
+type Phase = 'dealing' | 'playing' | 'busy' | 'won';
 
 interface Press {
   pointerId: number;
@@ -30,76 +40,90 @@ interface Press {
   cards: Card[];
   startX: number;
   startY: number;
+  touch: boolean;
   started: boolean;
   origins: CardPos[];
+  /** Where the lead card is (dx, dy from its origin), and where each follower has got to. */
+  dx: number;
+  dy: number;
+  trail: { x: number; y: number }[];
+  lift: number;
+  tilt: number;
+  lastX: number;
+  lastT: number;
+  raf: number;
 }
 
-const MOVE_MS = 230;
-const DROP_MS = 140;
+const MOVE_MS = 240;
+const DROP_MS = 150;
+/** A drop counts once this much of the card is over the target. */
+const DROP_OVERLAP = 0.15;
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Game {
   state!: KState;
+  private base!: KState;
+  private turns: Turn[] = [];
   private history: KState[] = [];
+  private phase: Phase = 'dealing';
+  /** Goes up with every new game. Anything asynchronous checks it before touching the board. */
+  private epoch = 0;
+  private abandonedCounted = false;
+  private verified = false;
+
   private els = new Map<Card, HTMLElement>();
   private slots = new Map<PileId, HTMLElement>();
   private geom!: Geometry;
+  private compact: boolean | null = null;
   private layout = new Map<Card, CardPos>();
-  private lastPile = new Map<Card, string>();
+  private lastPile = new Map<Card, PileId>();
   private zTimers = new Map<Card, number>();
   private press: Press | null = null;
-  private busy = false;
+
   private elapsed = 0;
   private timerStart: number | null = null;
-  private tick: number | null = null;
-  private verified = false;
-  private counted = false;
-  private won = false;
-  private worker: Worker;
-  private reqId = 0;
-  private pending = new Map<number, (r: WorkerResponse) => void>();
-  private prefetched: { drawCount: 1 | 3; seed: number } | null = null;
-  private hintTimer: number | null = null;
+  private clockOn = false;
+  private paused = false;
+  private tick = 0;
+
+  private solver = new SolverClient();
+  /** The rest of the winning line the last hint came from, while the player is still on it. */
+  private line: { at: KState; moves: Move[] } | null = null;
+  private hintTimer = 0;
   private dropHint: HTMLElement;
   private ghost: HTMLElement;
-  private celebrating: number | null = null;
-  private stuckShown = false;
+  private stopFinale: (() => void) | null = null;
 
-  constructor(private board: HTMLElement, public settings: Settings, private ev: GameEvents) {
-    this.worker = new Worker(new URL('../worker/solver.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-      const cb = this.pending.get(e.data.id);
-      this.pending.delete(e.data.id);
-      cb?.(e.data);
-    };
+  constructor(private board: HTMLElement, private settings: Settings, private ev: GameEvents) {
     this.dropHint = this.div('drop-hint');
     this.ghost = this.div('hint-ghost');
     for (const p of ALL_PILES) {
       const slot = this.div(`slot slot-${p[0]}`);
       slot.dataset.pile = p;
-      if (p === 'stock') slot.innerHTML = `<svg viewBox="0 0 24 24" class="recycle"><path d="M12 5V2L8 6l4 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>`;
-      else if (isFoundation(p)) slot.innerHTML = `<span>A</span>`;
-      else if (p[0] === 't') slot.innerHTML = `<span>K</span>`;
+      if (p === 'stock') slot.innerHTML = `<svg viewBox="0 0 24 24" class="recycle"><path d="M18.5 8.5A7.5 7.5 0 1 0 19.5 12"/><path d="M19 4v5h-5"/></svg>`;
+      else if (isFoundation(p)) slot.innerHTML = '<span>A</span>';
+      else if (p[0] === 't') slot.innerHTML = '<span>K</span>';
       this.slots.set(p, slot);
     }
     for (let c = 0; c < 52; c++) {
       const el = this.div('card down');
       el.dataset.card = String(c);
-      el.innerHTML = `<div class="card-inner"><div class="face front">${cardFaceSVG(c)}${cardFaceCompactSVG(c)}</div><div class="face back"></div></div>`;
+      el.innerHTML = '<div class="card-inner"><div class="face front"></div><div class="face back"></div></div>';
       this.els.set(c, el);
     }
     board.addEventListener('pointerdown', this.onDown);
     board.addEventListener('pointermove', this.onMove);
     board.addEventListener('pointerup', this.onUp);
-    board.addEventListener('pointercancel', this.onCancel);
+    board.addEventListener('pointercancel', () => this.cancelPress());
     board.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => this.resize()).observe(board);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        this.pauseTimer();
-        this.save();
-      } else if (this.state && this.state.moves > 0 && !this.won) this.startTimer();
+      this.syncClock();
+      if (document.hidden) this.save();
     });
-    this.resize(false);
+    window.addEventListener('pagehide', () => this.save());
+    this.resize();
   }
 
   private div(cls: string): HTMLElement {
@@ -113,111 +137,93 @@ export class Game {
 
   start(): void {
     const saved = loadGame();
-    if (saved && !saved.won && saved.state && saved.state.moves > 0) {
-      this.state = saved.state;
-      this.history = saved.history ?? [];
-      this.elapsed = saved.elapsed ?? 0;
-      this.verified = saved.verified;
-      this.counted = saved.counted;
-      this.won = false;
-      this.render(false);
-      this.afterTurn(false);
-      this.emitHud();
-      this.ev.gameStarted({ seed: this.state.seed, verified: this.verified, drawCount: this.state.drawCount, resumed: true, abandoned: null });
-      this.prefetch();
-    } else {
+    if (!saved || isWon(saved.state)) {
       void this.newGame();
+      return;
     }
+    if (saved.state.moves === 0 && !saved.history.length) {
+      // Dealt but never touched: keep the deal, and lay it out again.
+      void this.newGame({ seed: saved.state.seed, drawCount: saved.state.drawCount, verified: saved.verified });
+      return;
+    }
+    this.base = saved.base;
+    this.turns = saved.turns;
+    this.state = saved.state;
+    this.history = saved.history;
+    this.elapsed = saved.elapsed;
+    this.verified = saved.verified;
+    this.phase = 'playing';
+    this.ev.gameStarted({ seed: this.state.seed, verified: this.verified, drawCount: this.state.drawCount });
+    this.render(false);
+    this.afterTurn(false);
+    this.prepareNext();
   }
 
-  /** Is there a game in progress that would be abandoned by starting another? */
+  /** Is there a game in progress that would be given up by starting another? */
   get inProgress(): boolean {
-    return !!this.state && this.state.moves > 0 && !this.won;
+    return !!this.state && this.history.length > 0 && !this.won;
   }
 
-  async newGame(seed?: number, verified = false): Promise<void> {
-    if (this.busy && !this.won) return;
-    const abandoned = this.inProgress ? this.snapshot() : null;
-    this.stopCelebration();
-    this.busy = true;
+  get won(): boolean {
+    return this.phase === 'won';
+  }
+
+  /** Deal a new game, or a particular one. Safe to call at any moment, including mid-deal. */
+  async newGame(want?: { seed: number; drawCount: DrawCount; verified: boolean }): Promise<void> {
+    const epoch = ++this.epoch;
+    this.cancelPress();
     this.clearHint();
+    if (this.inProgress && !this.abandonedCounted) {
+      this.abandonedCounted = true;
+      this.ev.abandoned({ drawCount: this.state.drawCount, time: this.time() });
+    }
+    this.phase = 'dealing';
+    this.pauseClock();
     this.ev.stuck(false);
     this.ev.autoFinishAvailable(false);
-    const drawCount = this.settings.drawCount;
-    if (seed === undefined) {
-      const got = await this.nextSeed(drawCount);
-      seed = got.seed;
-      verified = got.verified;
-    }
-    this.state = deal(seed, drawCount);
+
+    const drawCount = want?.drawCount ?? this.settings.drawCount;
+    const found = want ?? (this.settings.winnableOnly ? await this.solver.takeDeal(drawCount) : { seed: randomSeed(), verified: false });
+    if (epoch !== this.epoch) return;
+
+    this.stopFinale?.();
+    this.stopFinale = null;
+    this.board.classList.remove('won');
+    this.state = this.base = deal(found.seed, drawCount);
+    this.turns = [];
     this.history = [];
+    this.line = null;
     this.elapsed = 0;
-    this.timerStart = null;
-    this.stopTick();
-    this.verified = verified;
-    this.counted = false;
-    this.won = false;
-    this.stuckShown = false;
-    this.emitHud();
-    this.ev.gameStarted({ seed, verified, drawCount, resumed: false, abandoned });
-    await this.dealAnimation();
-    this.busy = false;
+    this.clockOn = false;
+    this.verified = found.verified;
+    this.abandonedCounted = false;
     this.save();
-    this.prefetch();
+    this.emitHud();
+    this.ev.gameStarted({ seed: found.seed, verified: found.verified, drawCount });
+    await this.dealAnimation(epoch);
+    if (epoch !== this.epoch) return;
+    this.phase = 'playing';
+    this.prepareNext();
   }
 
   restart(): void {
-    if (!this.state) return;
-    void this.newGame(this.state.seed, this.verified);
-  }
-
-  private snapshot(): SavedGame {
-    return { state: this.state, history: this.history, elapsed: this.time(), verified: this.verified, won: this.won, counted: this.counted };
+    void this.newGame({ seed: this.state.seed, drawCount: this.state.drawCount, verified: this.verified });
   }
 
   private save(): void {
-    if (this.state) saveGame(this.snapshot());
+    if (!this.state || this.won) return;
+    saveGame({ base: this.base, turns: this.turns, state: this.state, history: this.history, elapsed: this.time(), verified: this.verified });
   }
 
-  markCounted(): void {
-    this.counted = true;
-    this.save();
+  private prepareNext(): void {
+    if (this.settings.winnableOnly) void this.solver.prepare(this.settings.drawCount);
   }
 
-  // ─────────────────────────────── worker ───────────────────────────────
-
-  private ask(req: DistributiveOmit<WorkerRequest, 'id'>): Promise<WorkerResponse> {
-    const id = ++this.reqId;
-    return new Promise((resolve) => {
-      this.pending.set(id, resolve);
-      this.worker.postMessage({ ...req, id } as WorkerRequest);
-    });
-  }
-
-  private prefetch(): void {
-    if (!this.settings.winnableOnly) return;
-    const drawCount = this.settings.drawCount;
-    if (this.prefetched?.drawCount === drawCount) return;
-    void this.ask({ type: 'deal', drawCount }).then((r) => {
-      if (r.type === 'deal' && r.verified && this.settings.drawCount === drawCount) this.prefetched = { drawCount, seed: r.seed };
-    });
-  }
-
-  private async nextSeed(drawCount: 1 | 3): Promise<{ seed: number; verified: boolean }> {
-    if (!this.settings.winnableOnly) return { seed: Math.floor(Math.random() * 0x7fffffff) + 1, verified: false };
-    if (this.prefetched?.drawCount === drawCount) {
-      const seed = this.prefetched.seed;
-      this.prefetched = null;
-      return { seed, verified: true };
-    }
-    const r = await this.ask({ type: 'deal', drawCount });
-    return r.type === 'deal' ? { seed: r.seed, verified: r.verified } : { seed: 1, verified: false };
-  }
-
-  settingsChanged(): void {
-    this.prefetched = null;
-    this.prefetch();
-    this.resize();
+  settingsChanged(s: Settings): void {
+    const relayout = s.leftHanded !== this.settings.leftHanded;
+    this.settings = s;
+    this.prepareNext();
+    if (relayout) this.resize(true);
   }
 
   // ─────────────────────────────── layout ───────────────────────────────
@@ -225,60 +231,61 @@ export class Game {
   private resize(animate = false): void {
     const r = this.board.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return;
+    this.cancelPress();
     this.clearHint();
     this.geom = computeGeometry(r.width, r.height, this.settings.leftHanded);
     this.board.style.setProperty('--cw', `${this.geom.cw}px`);
     this.board.style.setProperty('--ch', `${this.geom.ch}px`);
     this.board.style.setProperty('--radius', `${this.geom.radius}px`);
     document.documentElement.dataset.layout = this.geom.mode;
-    // Small cards (phones) get the large-print faces.
-    this.board.classList.toggle('compact-faces', this.geom.cw < 76);
+    this.drawFaces(this.geom.cw < 76);
     for (const [p, slot] of this.slots) {
       const rect = this.geom.piles[p];
-      slot.style.display = rect ? '' : 'none';
-      if (rect) slot.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
+      slot.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
     }
-    if (this.state && this.celebrating === null && !this.press?.started) this.render(animate);
+    if (this.state && !this.stopFinale) this.render(animate);
+  }
+
+  /** Small cards (phones) get the large-print faces. */
+  private drawFaces(compact: boolean): void {
+    if (compact === this.compact) return;
+    this.compact = compact;
+    for (const [c, el] of this.els) el.querySelector('.front')!.innerHTML = compact ? cardFaceCompactSVG(c) : cardFaceSVG(c);
   }
 
   private render(animate = true, opts: { delays?: Map<Card, number>; duration?: number } = {}): void {
     this.layout = layoutState(this.state, this.geom);
-    const pileOf = this.pileMap();
     // Cards hidden under a flat stack drop their shadow, otherwise shadows pile up into a dark rim.
     const buried = new Set<Card>();
     const bury = (cards: Card[], keep: number) => cards.slice(0, Math.max(0, cards.length - keep)).forEach((c) => buried.add(c));
     bury(this.state.stock, 2);
     bury(this.state.waste, 4);
     this.state.foundations.forEach((f) => bury(f, 2));
-    for (const [c, pos] of this.layout) {
-      const el = this.els.get(c)!;
-      const delay = opts.delays?.get(c) ?? 0;
-      const dur = opts.duration ?? MOVE_MS;
-      el.style.transitionDuration = animate ? `${dur}ms` : '0ms';
-      el.style.transitionDelay = animate && delay ? `${delay}ms` : '0ms';
-      el.style.transform = `translate3d(${pos.x}px, ${pos.y}px, 0)`;
-      el.classList.toggle('down', !pos.faceUp);
-      el.classList.toggle('buried', buried.has(c));
-      const pile = pileOf.get(c)!;
-      const changedPile = this.lastPile.get(c) !== pile;
-      this.lastPile.set(c, pile);
-      const t = this.zTimers.get(c);
-      if (t) clearTimeout(t);
-      if (animate && changedPile) {
-        // Fly above everything, then settle into the pile's stacking order.
-        el.style.zIndex = String(2000 + pos.z);
-        this.zTimers.set(c, window.setTimeout(() => (el.style.zIndex = String(pos.z)), dur + delay + 20));
-      } else {
-        el.style.zIndex = String(pos.z);
+    for (const pile of ALL_PILES) {
+      for (const c of pileCards(this.state, pile)) {
+        const pos = this.layout.get(c)!;
+        const el = this.els.get(c)!;
+        const delay = opts.delays?.get(c) ?? 0;
+        const dur = opts.duration ?? MOVE_MS;
+        el.style.transitionDuration = animate ? `${dur}ms` : '0ms';
+        el.style.transitionDelay = animate && delay ? `${delay}ms` : '0ms';
+        el.style.transform = place(pos.x, pos.y);
+        (el.firstElementChild as HTMLElement).style.transitionDelay = animate && delay ? `${delay + dur * 0.4}ms` : '';
+        el.classList.toggle('down', !pos.faceUp);
+        el.classList.toggle('buried', buried.has(c));
+        const changedPile = this.lastPile.get(c) !== pile;
+        this.lastPile.set(c, pile);
+        clearTimeout(this.zTimers.get(c));
+        if (animate && changedPile) {
+          // Fly above everything, then settle into the pile's stacking order.
+          el.style.zIndex = String(2000 + pos.z);
+          this.zTimers.set(c, window.setTimeout(() => (el.style.zIndex = String(pos.z)), dur + delay + 20));
+        } else {
+          el.style.zIndex = String(pos.z);
+        }
       }
     }
     this.slots.get('stock')!.classList.toggle('can-recycle', this.state.stock.length === 0 && this.state.waste.length > 0);
-  }
-
-  private pileMap(): Map<Card, string> {
-    const m = new Map<Card, string>();
-    for (const p of ALL_PILES) for (const c of pileCards(this.state, p)) m.set(c, p);
-    return m;
   }
 
   private locate(c: Card): { pile: PileId; index: number } | null {
@@ -289,51 +296,66 @@ export class Game {
     return null;
   }
 
-  private async dealAnimation(): Promise<void> {
+  private async dealAnimation(epoch: number): Promise<void> {
+    if (reducedMotion.matches) {
+      this.render(false);
+      return;
+    }
     const stock = this.geom.piles.stock;
     // Gather every card face down onto the stock.
     for (const [c, el] of this.els) {
-      el.style.transitionDuration = '260ms';
-      el.style.transitionDelay = `${Math.random() * 80}ms`;
-      el.style.transform = `translate3d(${stock.x}px, ${stock.y}px, 0)`;
+      clearTimeout(this.zTimers.get(c));
+      el.style.transitionDuration = '300ms';
+      el.style.transitionDelay = `${Math.random() * 90}ms`;
+      (el.firstElementChild as HTMLElement).style.transitionDelay = '';
+      el.style.transform = place(stock.x, stock.y);
       el.style.zIndex = String(100 + c);
       el.classList.add('down');
       this.lastPile.set(c, 'stock');
     }
-    await wait(380);
+    await wait(420);
+    if (epoch !== this.epoch) return;
     // Deal row by row, like a person would.
     const delays = new Map<Card, number>();
+    const spacing = 36;
     let k = 0;
-    const spacing = 38;
     for (let row = 0; row < 7; row++) {
       for (let col = row; col < 7; col++) delays.set(this.state.tableau[col][row], k++ * spacing);
     }
     sfx.deal(k, spacing / 1000);
-    this.render(true, { delays, duration: 300 });
-    await wait(k * spacing + 320);
+    this.render(true, { delays, duration: 320 });
+    await wait(k * spacing + 340);
   }
 
   // ─────────────────────────────── moves ───────────────────────────────
 
   /** Apply a player move (one undo step), then any automatic follow-ups. */
   private commit(m: Move, opts: { duration?: number } = {}): void {
-    if (!isLegal(this.state, m)) return;
+    if (this.phase !== 'playing' || !isLegal(this.state, m)) return;
     this.clearHint();
-    this.history.push(this.state);
-    if (this.history.length > 500) this.history.shift();
+    this.beginTurn();
     this.apply(m, opts.duration);
-    this.startTimer();
     this.afterTurn(true);
+  }
+
+  private beginTurn(): void {
+    this.history.push(this.state);
+    this.turns.push([]);
+    this.clockOn = true;
+    this.syncClock();
   }
 
   private apply(m: Move, duration?: number): void {
     const before = this.state;
-    this.state = applyMove(this.state, m);
+    this.state = applyMove(before, m);
+    this.turns[this.turns.length - 1].push(m);
+    this.line = this.line?.at === before && sameMove(this.line.moves[0], m) ? { at: this.state, moves: this.line.moves.slice(1) } : null;
     if (m.kind === 'draw') sfx.draw();
     else if (m.kind === 'recycle') sfx.recycle();
     else if (isFoundation(m.to)) {
-      const pile = pileCards(this.state, m.to);
-      sfx.foundation(rankOf(pile[pile.length - 1]));
+      const rank = pileCards(this.state, m.to).length;
+      sfx.foundation(rank);
+      this.gleam(m.to, rank === 13, duration ?? MOVE_MS);
     } else sfx.place();
     if (m.kind === 'move' && m.from[0] === 't' && this.state.down[pileIndex(m.from)] < before.down[pileIndex(m.from)]) sfx.flip(0.12);
     haptic();
@@ -341,123 +363,132 @@ export class Game {
     this.emitHud();
   }
 
+  /** A ring of light off a foundation as a card lands: brighter when the suit is complete. */
+  private gleam(p: PileId, complete: boolean, delay: number): void {
+    if (reducedMotion.matches) return;
+    const r = this.geom.piles[p];
+    const el = this.div(complete ? 'gleam complete' : 'gleam');
+    el.style.transform = place(r.x, r.y);
+    el.style.setProperty('--delay', `${delay * 0.75}ms`);
+    el.addEventListener('animationend', () => el.remove());
+  }
+
   private afterTurn(userAction: boolean): void {
     if (isWon(this.state)) {
       void this.onWin();
       return;
     }
-    if (userAction && this.settings.autoPlay) {
-      const auto = safeAutoplay(this.state);
-      if (auto) {
-        this.busy = true;
-        window.setTimeout(() => {
-          this.busy = false;
-          this.apply(auto);
-          this.afterTurn(true);
-        }, 140);
-        return;
-      }
+    const auto = userAction && this.settings.autoPlay ? safeAutoplay(this.state) : null;
+    if (auto) {
+      this.phase = 'busy';
+      const epoch = this.epoch;
+      window.setTimeout(() => {
+        if (epoch !== this.epoch) return;
+        this.apply(auto);
+        this.afterTurn(true);
+      }, 150);
+      return;
     }
+    this.phase = 'playing';
     this.ev.autoFinishAvailable(canAutoComplete(this.state));
-    const stuck = isStuck(this.state);
-    if (stuck && !this.stuckShown) {
-      this.stuckShown = true;
-      this.ev.stuck(true);
-    } else if (!stuck) {
-      this.stuckShown = false;
-      this.ev.stuck(false);
-    }
+    this.ev.stuck(isStuck(this.state));
+    this.emitHud();
     this.save();
   }
 
   undo(): void {
-    if (this.busy || !this.history.length || this.won) return;
+    if (this.phase !== 'playing' || !this.history.length) return;
+    this.cancelPress();
     this.clearHint();
     this.state = this.history.pop()!;
+    if (this.turns.length) this.turns.pop();
+    else this.base = this.state; // stepped back past where an older save was picked up
+    this.line = null;
     sfx.undo();
     this.render(true);
-    this.emitHud();
     this.afterTurn(false);
   }
 
-  get canUndo(): boolean {
-    return this.history.length > 0 && !this.won;
-  }
-
   drawOrRecycle(): void {
-    if (this.busy) return;
+    if (this.phase !== 'playing') return;
+    this.cancelPress();
     if (this.state.stock.length) this.commit({ kind: 'draw' });
     else if (this.state.waste.length) this.commit({ kind: 'recycle' });
   }
 
   async autoFinish(): Promise<void> {
-    if (this.busy || !canAutoComplete(this.state)) return;
-    this.busy = true;
+    if (this.phase !== 'playing' || !canAutoComplete(this.state)) return;
+    const epoch = this.epoch;
+    this.cancelPress();
+    this.clearHint();
+    this.phase = 'busy';
     this.ev.autoFinishAvailable(false);
-    this.history.push(this.state);
-    this.startTimer();
-    let m: Move | null;
+    this.beginTurn();
     let step = 0;
-    while ((m = autoCompleteStep(this.state))) {
-      this.apply(m, 200);
-      await wait(Math.max(45, 110 - step++ * 4));
+    for (let m = autoCompleteStep(this.state); m; m = autoCompleteStep(this.state)) {
+      this.apply(m, 220);
+      await wait(Math.max(48, 115 - step++ * 4));
+      if (epoch !== this.epoch) return;
     }
-    this.busy = false;
     this.afterTurn(false);
   }
 
   // ─────────────────────────────── hints ───────────────────────────────
 
   async hint(): Promise<void> {
-    if (this.busy || this.won) return;
+    if (this.phase !== 'playing') return;
+    this.cancelPress();
     this.clearHint();
-    const thinking = window.setTimeout(() => this.ev.thinking(true), 150);
-    const snapshot = this.state;
-    const r = await this.ask({ type: 'hint', state: snapshot });
-    clearTimeout(thinking);
-    this.ev.thinking(false);
-    if (this.state !== snapshot || r.type !== 'hint') return;
-    let move: Move | undefined = r.moves[0];
-    if (r.status !== 'solved') {
-      if (isStuck(this.state)) {
-        this.ev.stuck(true);
-        return;
-      }
-      this.ev.toast('No winning line from here. Undo may help.');
-      const moves = legalMoves(this.state);
-      move = moves.find((x) => x.kind === 'move' && isFoundation(x.to)) ?? moves.find((x) => x.kind === 'move' && x.from[0] !== 'f') ?? moves[0];
+    const asked = this.state;
+    // Keep following the line already found. A fresh search could pick a different route to
+    // the same win, and a player taking each hint in turn would go round in circles.
+    if (this.line?.at !== asked || !this.line.moves.length) {
+      const thinking = window.setTimeout(() => this.ev.thinking(true), 150);
+      const moves = await this.solver.winningLine(asked);
+      clearTimeout(thinking);
+      this.ev.thinking(false);
+      if (this.state !== asked || this.phase !== 'playing') return;
+      this.line = moves?.length ? { at: asked, moves } : null;
     }
+    if (this.line) {
+      this.showHint(this.line.moves[0]);
+      return;
+    }
+    if (isStuck(asked)) {
+      this.ev.stuck(true);
+      return;
+    }
+    this.ev.toast('No winning line found from here. Undo may open one up.');
+    const moves = legalMoves(asked);
+    const move = moves.find((x) => x.kind === 'move' && isFoundation(x.to)) ?? moves.find((x) => x.kind === 'move' && x.from[0] !== 'f') ?? moves[0];
     if (move) this.showHint(move);
   }
 
   private showHint(m: Move): void {
-    const els: HTMLElement[] = [];
+    const lit: HTMLElement[] = [];
     let target: Rect;
-    if (m.kind !== 'move') {
-      const top = this.state.stock[this.state.stock.length - 1];
-      if (top !== undefined) els.push(this.els.get(top)!);
-      else this.slots.get('stock')!.classList.add('hint-src');
+    if (m.kind === 'draw') {
+      lit.push(this.els.get(this.state.stock[this.state.stock.length - 1])!);
       target = this.geom.piles.waste;
+    } else if (m.kind === 'recycle') {
+      lit.push(this.els.get(this.state.waste[this.state.waste.length - 1])!);
+      target = this.geom.piles.stock;
     } else {
       const src = pileCards(this.state, m.from);
-      for (const c of src.slice(src.length - m.count)) els.push(this.els.get(c)!);
+      for (const c of src.slice(src.length - m.count)) lit.push(this.els.get(c)!);
       const dst = pileCards(this.state, m.to);
       const top = dst[dst.length - 1];
-      const base = this.geom.piles[m.to];
-      target = { ...base };
-      if (top !== undefined && m.to[0] === 't') {
-        const p = this.layout.get(top)!;
-        target = { x: p.x, y: p.y + this.geom.ch * 0.27, w: base.w, h: base.h };
-      }
+      target = this.geom.piles[m.to];
+      if (top !== undefined && m.to[0] === 't') target = { ...target, y: this.layout.get(top)!.y + this.geom.ch * this.geom.fan };
     }
-    els.forEach((e) => e.classList.add('hint-src'));
-    Object.assign(this.ghost.style, { transform: `translate3d(${target.x}px, ${target.y}px, 0)`, display: 'block' });
-    this.hintTimer = window.setTimeout(() => this.clearHint(), 1800);
+    lit.forEach((e) => e.classList.add('hint-src'));
+    this.ghost.style.transform = place(target.x, target.y);
+    this.ghost.style.display = 'block';
+    this.hintTimer = window.setTimeout(() => this.clearHint(), 2000);
   }
 
   private clearHint(): void {
-    if (this.hintTimer) clearTimeout(this.hintTimer);
-    this.hintTimer = null;
+    clearTimeout(this.hintTimer);
     this.board.querySelectorAll('.hint-src').forEach((e) => e.classList.remove('hint-src'));
     this.ghost.style.display = 'none';
   }
@@ -465,243 +496,211 @@ export class Game {
   // ─────────────────────────────── input ───────────────────────────────
 
   private onDown = (e: PointerEvent): void => {
-    unlockAudio();
-    if (e.button > 0 || this.press) return;
-    if (this.celebrating !== null) return;
-    if (this.busy) return;
+    if (e.button > 0 || this.press || this.phase !== 'playing') return;
     const target = e.target as Element;
     const cardEl = target.closest<HTMLElement>('.card');
-    const slotEl = target.closest<HTMLElement>('.slot');
-    if (cardEl) {
-      const c = Number(cardEl.dataset.card);
-      const loc = this.locate(c);
-      if (!loc) return;
-      if (loc.pile === 'stock') {
-        this.drawOrRecycle();
-        return;
-      }
-      if (!canPickUp(this.state, loc.pile, loc.index)) {
-        return;
-      }
-      const cards = pileCards(this.state, loc.pile).slice(loc.index);
-      this.press = {
-        pointerId: e.pointerId, pile: loc.pile, index: loc.index, cards,
-        startX: e.clientX, startY: e.clientY, started: false,
-        origins: cards.map((x) => this.layout.get(x)!),
-      };
-      this.board.setPointerCapture(e.pointerId);
-    } else if (slotEl?.dataset.pile === 'stock') {
-      this.drawOrRecycle();
+    if (!cardEl) {
+      if (target.closest<HTMLElement>('.slot')?.dataset.pile === 'stock') this.drawOrRecycle();
+      return;
     }
+    const loc = this.locate(Number(cardEl.dataset.card));
+    if (!loc) return;
+    if (loc.pile === 'stock') {
+      this.drawOrRecycle();
+      return;
+    }
+    if (!canPickUp(this.state, loc.pile, loc.index)) return;
+    const cards = pileCards(this.state, loc.pile).slice(loc.index);
+    this.press = {
+      pointerId: e.pointerId, ...loc, cards,
+      startX: e.clientX, startY: e.clientY, touch: e.pointerType === 'touch', started: false,
+      origins: cards.map((x) => this.layout.get(x)!),
+      dx: 0, dy: 0, trail: cards.map(() => ({ x: 0, y: 0 })), lift: 0, tilt: 0, lastX: 0, lastT: 0, raf: 0,
+    };
+    this.board.setPointerCapture(e.pointerId);
   };
 
   private onMove = (e: PointerEvent): void => {
     const p = this.press;
     if (!p || e.pointerId !== p.pointerId) return;
-    const dx = e.clientX - p.startX;
-    const dy = e.clientY - p.startY;
+    p.dx = e.clientX - p.startX;
+    p.dy = e.clientY - p.startY;
     if (!p.started) {
-      if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 4 : 8)) return;
+      if (Math.hypot(p.dx, p.dy) < (p.touch ? 8 : 4)) return;
       p.started = true;
+      p.lastX = p.dx;
+      p.lastT = performance.now();
       this.clearHint();
       p.cards.forEach((c, i) => {
         const el = this.els.get(c)!;
+        clearTimeout(this.zTimers.get(c));
         el.classList.add('lifted');
         el.style.zIndex = String(5000 + i);
       });
+      p.raf = requestAnimationFrame(this.dragFrame);
     }
-    p.cards.forEach((c, i) => {
-      const o = p.origins[i];
-      this.els.get(c)!.style.transform = `translate3d(${o.x + dx}px, ${o.y + dy}px, 0)`;
-    });
-    const target = this.findDrop(p, dx, dy);
+    const target = this.findDrop(p);
+    this.dropHint.style.display = target ? 'block' : 'none';
     if (target) {
       const z = dropZone(this.state, this.geom, target, this.layout);
-      Object.assign(this.dropHint.style, { display: 'block', transform: `translate3d(${z.x}px, ${z.y}px, 0)`, height: `${z.h}px` });
-    } else this.dropHint.style.display = 'none';
+      this.dropHint.style.transform = place(z.x, z.y);
+      this.dropHint.style.height = `${z.h}px`;
+    }
+  };
+
+  /** The lead card stays under the finger; the rest trail it like a real run, and the lot leans into the motion. */
+  private dragFrame = (now: number): void => {
+    const p = this.press;
+    if (!p?.started) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - p.lastT) / 1000));
+    p.lastT = now;
+    const still = reducedMotion.matches;
+    const vx = (p.dx - p.lastX) / dt;
+    p.lastX = p.dx;
+    const lean = still ? 0 : Math.max(-7, Math.min(7, vx * 0.008));
+    p.tilt += (lean - p.tilt) * (1 - Math.exp(-dt * 12));
+    p.lift += ((p.touch ? -this.geom.ch * 0.12 : 0) - p.lift) * (1 - Math.exp(-dt * 16));
+    const follow = still ? 1 : 1 - Math.exp(-dt * 42);
+    const rad = (p.tilt * Math.PI) / 180;
+    let lead = { x: p.dx, y: p.dy };
+    p.cards.forEach((c, i) => {
+      const at = p.trail[i];
+      at.x += (lead.x - at.x) * (i ? follow : 1);
+      at.y += (lead.y - at.y) * (i ? follow : 1);
+      lead = at;
+      const o = p.origins[i];
+      const below = o.y - p.origins[0].y;
+      this.els.get(c)!.style.transform = `${place(o.x + at.x - Math.sin(rad) * below, o.y + at.y + p.lift)} rotate(${p.tilt.toFixed(2)}deg)`;
+    });
+    p.raf = requestAnimationFrame(this.dragFrame);
   };
 
   private onUp = (e: PointerEvent): void => {
     const p = this.press;
     if (!p || e.pointerId !== p.pointerId) return;
-    this.press = null;
-    this.dropHint.style.display = 'none';
-    if (!p.started) {
-      this.tap(p.pile, p.index);
-      return;
-    }
-    p.cards.forEach((c) => this.els.get(c)!.classList.remove('lifted'));
-    const dx = e.clientX - p.startX;
-    const dy = e.clientY - p.startY;
-    const to = this.findDrop(p, dx, dy);
+    p.dx = e.clientX - p.startX;
+    p.dy = e.clientY - p.startY;
+    const to = p.started ? this.findDrop(p) : null;
+    this.releasePress();
     if (to) this.commit({ kind: 'move', from: p.pile, to, count: p.cards.length }, { duration: DROP_MS });
-    else {
-      // Dropped nowhere useful. If it barely moved, treat it as a tap.
-      if (Math.hypot(dx, dy) < this.geom.cw * 0.3) this.tap(p.pile, p.index);
-      else this.render(true, { duration: 200 });
-    }
+    // Let go almost where it was picked up: that was a tap with a wobble.
+    else if (!p.started || Math.hypot(p.dx, p.dy) < this.geom.cw * 0.3) this.tap(p.pile, p.index);
+    else this.render(true, { duration: 220 });
   };
 
-  private onCancel = (): void => {
+  private releasePress(): void {
     const p = this.press;
     if (!p) return;
     this.press = null;
+    cancelAnimationFrame(p.raf);
     this.dropHint.style.display = 'none';
     p.cards.forEach((c) => this.els.get(c)!.classList.remove('lifted'));
-    this.render(true);
-  };
+  }
 
-  private findDrop(p: Press, dx: number, dy: number): PileId | null {
+  /** Put any held cards back. Everything that changes the board from elsewhere calls this first. */
+  private cancelPress(): void {
+    if (!this.press) return;
+    const { started } = this.press;
+    this.releasePress();
+    if (started) this.render(true);
+  }
+
+  private findDrop(p: Press): PileId | null {
     const o = p.origins[0];
-    const r: Rect = { x: o.x + dx, y: o.y + dy, w: this.geom.cw, h: this.geom.ch };
+    const { cw, ch } = this.geom;
+    const r: Rect = { x: o.x + p.dx, y: o.y + p.dy + p.lift, w: cw, h: ch };
     let best: PileId | null = null;
-    let bestArea = 0;
+    let bestArea = cw * ch * DROP_OVERLAP;
     for (const to of [...FOUNDATIONS, ...TABLEAU]) {
       if (to === p.pile || !canDrop(this.state, p.cards, to)) continue;
-      const z = dropZone(this.state, this.geom, to, this.layout);
-      const area = overlap(r, z);
+      const area = overlap(r, dropZone(this.state, this.geom, to, this.layout));
       if (area > bestArea) {
         bestArea = area;
         best = to;
       }
     }
-    return bestArea > 0 ? best : null;
+    return best;
   }
 
   private tap(pile: PileId, index: number): void {
     const m = bestMoveFor(this.state, pile, index);
-    if (m) this.commit(m);
-    else {
-      const cards = pileCards(this.state, pile).slice(index);
-      this.shake(cards.map((c) => this.els.get(c)!));
+    if (m) {
+      this.commit(m);
+      return;
     }
-  }
-
-  private shake(els: HTMLElement[]): void {
+    this.render(true, { duration: 120 });
     sfx.invalid();
-    for (const el of els) {
-      const inner = el.firstElementChild as HTMLElement;
-      inner.classList.remove('shake');
-      void inner.offsetWidth;
-      inner.classList.add('shake');
+    for (const c of pileCards(this.state, pile).slice(index)) {
+      const face = this.els.get(c)!.querySelector<HTMLElement>('.front')!;
+      face.classList.remove('shake');
+      void face.offsetWidth;
+      face.classList.add('shake');
     }
   }
 
-  // ─────────────────────────────── timer ───────────────────────────────
+  // ─────────────────────────────── clock ───────────────────────────────
 
-  time(): number {
+  private time(): number {
     return this.elapsed + (this.timerStart !== null ? (performance.now() - this.timerStart) / 1000 : 0);
   }
 
-  private startTimer(): void {
-    if (this.timerStart !== null || this.won) return;
-    this.timerStart = performance.now();
-    this.stopTick();
-    this.tick = window.setInterval(() => this.emitHud(), 1000);
+  /** Stop the clock while a menu is open. */
+  setPaused(on: boolean): void {
+    this.paused = on;
+    this.syncClock();
   }
 
-  private pauseTimer(): void {
-    if (this.timerStart !== null) this.elapsed = this.time();
+  private syncClock(): void {
+    const run = this.clockOn && !this.paused && !document.hidden && (this.phase === 'playing' || this.phase === 'busy');
+    if (!run) this.pauseClock();
+    else if (this.timerStart === null) {
+      this.timerStart = performance.now();
+      this.tick = window.setInterval(() => this.emitHud(), 1000);
+    }
+  }
+
+  private pauseClock(): void {
+    this.elapsed = this.time();
     this.timerStart = null;
-    this.stopTick();
-  }
-
-  private stopTick(): void {
-    if (this.tick) clearInterval(this.tick);
-    this.tick = null;
+    clearInterval(this.tick);
   }
 
   private emitHud(): void {
     if (!this.state) return;
-    this.ev.hud({ score: this.state.score, moves: this.state.moves, time: Math.floor(this.time()) });
+    this.ev.hud({ score: this.state.score, moves: this.state.moves, time: Math.floor(this.time()), canUndo: this.history.length > 0 && !this.won });
   }
 
   // ─────────────────────────────── win ───────────────────────────────
 
   private async onWin(): Promise<void> {
-    this.pauseTimer();
-    this.won = true;
-    this.busy = true;
+    const epoch = this.epoch;
+    this.phase = 'won';
+    this.pauseClock();
+    clearGame();
+    this.emitHud();
     this.ev.autoFinishAvailable(false);
-    const summary: WinSummary = {
-      time: Math.round(this.elapsed), moves: this.state.moves, score: this.state.score,
-      drawCount: this.state.drawCount, seed: this.state.seed,
-    };
-    this.save();
-    await wait(350);
+    this.ev.stuck(false);
+    const { moves, score, drawCount, seed } = this.state;
+    this.ev.won({ time: Math.round(this.elapsed), moves, score, drawCount, seed });
+    await wait(420);
+    if (epoch !== this.epoch) return;
     sfx.win();
-    this.celebrate();
-    await wait(1600);
-    this.ev.win(summary);
-  }
-
-  /** Cards leap off the foundations and tumble across the table. */
-  private celebrate(): void {
-    const W = this.board.clientWidth;
-    const H = this.board.clientHeight;
-    const g = this.geom;
-    const order: Card[] = [];
-    for (let r = 12; r >= 0; r--) for (let f = 0; f < 4; f++) order.push(this.state.foundations[f][r]);
-    interface P { el: HTMLElement; x: number; y: number; vx: number; vy: number; rot: number; vr: number; t0: number }
-    const parts: P[] = order.map((c, i) => {
-      const pos = this.layout.get(c)!;
-      const el = this.els.get(c)!;
-      el.style.transitionDuration = '0ms';
-      el.style.transitionDelay = '0ms';
-      return {
-        el, x: pos.x, y: pos.y,
-        vx: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.55) * W,
-        vy: -(0.3 + Math.random() * 0.7) * H,
-        rot: 0, vr: (Math.random() - 0.5) * 720, t0: i * 70,
-      };
-    });
-    const gravity = 2.4 * H;
-    const start = performance.now();
-    let last = start;
-    let z = 6000;
-    const frame = (now: number) => {
-      const dt = Math.min(0.033, (now - last) / 1000);
-      last = now;
-      const t = now - start;
-      let alive = 0;
-      for (const p of parts) {
-        if (t < p.t0) {
-          alive++;
-          continue;
-        }
-        if (p.x < -g.cw * 2 || p.x > W + g.cw) continue;
-        if (!p.el.dataset.flying) {
-          p.el.dataset.flying = '1';
-          p.el.style.zIndex = String(z++);
-        }
-        alive++;
-        p.vy += gravity * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.rot += p.vr * dt;
-        if (p.y + g.ch > H) {
-          p.y = H - g.ch;
-          p.vy *= -0.62;
-          p.vr *= 0.7;
-        }
-        p.el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) rotate(${p.rot}deg)`;
-      }
-      if (alive > 0 && t < 9000) this.celebrating = requestAnimationFrame(frame);
-      else this.celebrating = null;
-    };
-    this.celebrating = requestAnimationFrame(frame);
-  }
-
-  private stopCelebration(): void {
-    if (this.celebrating !== null) cancelAnimationFrame(this.celebrating);
-    this.celebrating = null;
-    for (const el of this.els.values()) delete el.dataset.flying;
+    if (!reducedMotion.matches) {
+      const cards = [...this.els].map(([c, el]) => ({ el, from: { ...this.layout.get(c)!, w: this.geom.cw, h: this.geom.ch }, ring: suitOf(c), spoke: rankOf(c) - 1 }));
+      this.zTimers.forEach((t) => clearTimeout(t));
+      this.board.classList.add('won');
+      this.stopFinale = playFinale(cards, () => ({ width: this.board.clientWidth, height: this.board.clientHeight, cw: this.geom.cw, ch: this.geom.ch }));
+      await wait(FINALE_SETTLE_MS);
+    }
+    if (epoch === this.epoch) this.ev.finaleDone();
   }
 }
 
-type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-
+const place = (x: number, y: number): string => `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const sameMove = (a: Move | undefined, b: Move): boolean =>
+  !!a && a.kind === b.kind && (a.kind !== 'move' || b.kind !== 'move' || (a.from === b.from && a.to === b.to && a.count === b.count));
 
 function overlap(a: Rect, b: Rect): number {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
