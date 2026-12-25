@@ -68,8 +68,8 @@ function ace(suit: number, cx: number, cy: number, size: number): string {
 
 /** Rank set slightly condensed, the way card indices are, so the wide letters keep clear of the edge. */
 const rankText = (label: string, x: number, y: number, size: number): string => {
-  const squeeze = label === '10' ? 0.8 : 'AKQ'.includes(label) ? 0.84 : 0.95;
-  return `<text transform="translate(${x} ${y}) scale(${squeeze} 1)" class="idx" font-size="${size}" text-anchor="middle"${label === '10' ? ' letter-spacing="-5"' : ''}>${label}</text>`;
+  const squeeze = label === '10' ? 0.84 : 0.92;
+  return `<text transform="translate(${x} ${y}) scale(${squeeze} 1)" class="idx" font-size="${size}" text-anchor="middle"${label === '10' ? ' letter-spacing="-3"' : ''}>${label}</text>`;
 };
 
 const face = (kind: string, c: Card, body: string): string =>
@@ -81,7 +81,7 @@ export function cardFaceSVG(c: Card): string {
   const rank = rankOf(c);
   const label = RANK_LABELS[rank];
   const wide = label === '10';
-  const index = rankText(label, wide ? 31 : 30, 58, 64) + pip(suit, 221, 34, 40);
+  const index = rankText(label, wide ? 31 : 30, 58, 74) + pip(suit, 221, 34, 40);
   const body = rank === 1 ? ace(suit, 125, 175, 128) : rank > 10 ? court(suit, rank) : pips(suit, rank);
   return face('classic', c, `${body}${index}<g transform="rotate(180 125 175)">${index}</g>`);
 }
@@ -96,10 +96,10 @@ export function cardFaceCompactSVG(c: Card): string {
   const rank = rankOf(c);
   const label = RANK_LABELS[rank];
   const wide = label === '10';
-  const strip = rankText(label, wide ? 64 : 58, 90, 106) + pip(suit, 194, 51, 80);
+  const strip = rankText(label, wide ? 64 : 58, 90, 122) + pip(suit, 194, 51, 80);
   const body =
     rank > 10
-      ? `<g class="court" transform="translate(11.6 95.7) scale(1.62)">${courtBust(rank, suit)}</g>`
+      ? `<g class="court" transform="translate(16.5 106.6) scale(1.55)">${courtBust(rank, suit)}</g>`
       : rank === 1
         ? ace(suit, 125, 226, 158)
         : pip(suit, 125, 228, 150);

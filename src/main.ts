@@ -3,6 +3,7 @@ import type { DrawCount } from './core/klondike';
 import { INKS, cardBackSVG, rosette, svgUrl } from './ui/cardBack';
 import { suitDefs } from './ui/cardFace';
 import { setDaylight } from './ui/daylight';
+import './ui/viewport';
 import { Game, WinSummary } from './ui/game';
 import { setSoundEnabled, tuneTo } from './ui/sound';
 import {
@@ -105,7 +106,8 @@ const game = new Game($('#board'), settings, {
   hud(h) {
     $('#score').textContent = fmtNum(h.score);
     $('#moves').textContent = fmtNum(h.moves);
-    $('#time').textContent = fmtTime(h.time);
+    // The display face has digits of different widths; fixed cells keep the clock from jittering.
+    $('#time').innerHTML = fmtTime(h.time).replace(/\d/g, '<i>$&</i>');
     undoBtn.disabled = !h.canUndo;
   },
   autoFinishAvailable(on) {
@@ -354,7 +356,11 @@ const press = (t: HTMLElement) => t.parentElement!.querySelectorAll('button').fo
 const ACTIONS: Record<string, () => void> = {
   menu: menuSheet,
   new: newDeal,
-  deal: newDeal,
+  /** From the result, or from a game with no moves left: there is nothing to confirm. */
+  deal: () => {
+    closeSheet();
+    void game.newGame();
+  },
   restart: () => startOver('Restart this deal?', 'Restart', () => game.restart()),
   undo: () => game.undo(),
   hint: () => void game.hint(),
